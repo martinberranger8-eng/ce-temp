@@ -7,6 +7,7 @@
 
 import Foundation
 import UIKit
+import Network
 import Tor
 
 enum NetworkError: Error, LocalizedError {
