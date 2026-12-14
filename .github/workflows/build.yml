@@ -1,14 +1,18 @@
 name: Build calcul'ette IPA
 
 on:
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: "macOS runner (macos-26, macos-15)"
+        default: "macos-26"
 
 permissions:
   contents: read
 
 jobs:
   ipa:
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
