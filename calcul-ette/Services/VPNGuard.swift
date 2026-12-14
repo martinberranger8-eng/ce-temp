@@ -243,55 +243,44 @@ final class VPNGuard: NSObject {
     }
 
     private func showWarning(isDrop: Bool) {
+        // Tor remplace le VPN : quand il est activé (même en cours de connexion),
+        // l'utilisateur a choisi sa protection — aucune alerte VPN.
+        guard TorService.shared.mode == .off else {
+            TopBannerCenter.shared.dismiss(id: Self.bannerID)
+            return
+        }
         ThemeManager.shared.notificationHaptic(.warning)
-        let torMode = TorService.shared.mode
-        let torHealthy = TorService.shared.state.isHealthy
-        let title: String
-        let message: String
-        if torHealthy {
-            title = isDrop ? "VPN coupé · Tor actif" : "Aucun VPN · Tor actif"
-            message = "Le VPN externe est déconnecté, mais le trafic de calcul'ette passe par le réseau Tor."
-        } else if torMode != .off {
-            title = isDrop ? "VPN coupé · Tor en cours" : "Aucun VPN · Tor en cours"
-            message = "Le VPN externe est déconnecté. Tor se connecte : le trafic de calcul'ette sera protégé dès qu'il sera prêt."
-        } else {
-            title = isDrop ? "VPN coupé" : "VPN déconnecté"
-            message = isDrop
-                ? "Votre VPN externe vient de se déconnecter. Votre connexion n'est plus protégée."
-                : "Aucun VPN externe actif (Mullvad, NordVPN, Proton…). Votre connexion n'est pas protégée."
-        }
-        var actions: [TopBannerCenter.Action] = [
-            TopBannerCenter.Action(title: "Réglages VPN") {
-                VPNGuard.openVPNSettings()
-            },
-            TopBannerCenter.Action(title: "Revérifier") {
-                VPNGuard.shared.evaluate(reason: .manual) { st in
-                    if st.isActive {
-                        TopBannerCenter.shared.dismiss(id: VPNGuard.bannerID)
-                        TopBannerCenter.shared.show(id: "vpn-ok", style: .success, title: "VPN connecté",
-                                                    message: st.shortDescription, actions: [], autoHide: 2.5)
-                    } else {
-                        ThemeManager.shared.notificationHaptic(.error)
-                    }
-                }
-            }
-        ]
-        if torMode == .off {
-            actions.append(TopBannerCenter.Action(title: "Activer Tor") {
-                TorService.shared.setMode(.hybrid)
-                TopBannerCenter.shared.dismiss(id: VPNGuard.bannerID)
-                TopBannerCenter.shared.show(id: "tor-starting", style: .info,
-                                            title: "Tor démarre…",
-                                            message: "Mode hybride : API et métadonnées via Tor dès la connexion au réseau.",
-                                            actions: [], autoHide: 4)
-            })
-        }
         TopBannerCenter.shared.show(
             id: Self.bannerID,
             style: .warning,
-            title: title,
-            message: message,
-            actions: actions,
+            title: isDrop ? "VPN coupé" : "VPN déconnecté",
+            message: isDrop
+                ? "Votre VPN externe vient de se déconnecter. Votre connexion n'est plus protégée."
+                : "Aucun VPN externe actif (Mullvad, NordVPN, Proton…). Votre connexion n'est pas protégée. Tor peut la remplacer.",
+            actions: [
+                TopBannerCenter.Action(title: "Réglages VPN") {
+                    VPNGuard.openVPNSettings()
+                },
+                TopBannerCenter.Action(title: "Revérifier") {
+                    VPNGuard.shared.evaluate(reason: .manual) { st in
+                        if st.isActive {
+                            TopBannerCenter.shared.dismiss(id: VPNGuard.bannerID)
+                            TopBannerCenter.shared.show(id: "vpn-ok", style: .success, title: "VPN connecté",
+                                                        message: st.shortDescription, actions: [], autoHide: 2.5)
+                        } else {
+                            ThemeManager.shared.notificationHaptic(.error)
+                        }
+                    }
+                },
+                TopBannerCenter.Action(title: "Activer Tor") {
+                    TorService.shared.setMode(.on)
+                    TopBannerCenter.shared.dismiss(id: VPNGuard.bannerID)
+                    TopBannerCenter.shared.show(id: "tor-starting", style: .info,
+                                                title: "Tor démarre…",
+                                                message: "Tout le trafic de l'app passera par Tor dès la connexion au réseau.",
+                                                actions: [], autoHide: 4)
+                }
+            ],
             autoHide: nil
         )
     }

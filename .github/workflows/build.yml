@@ -51,12 +51,12 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
           mkdir -p "$RUNNER_TEMP/pkg/Payload"
           cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
-          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/calculette_V45_0.ipa" Payload)
-          ls -lh "$RUNNER_TEMP/calculette_V45_0.ipa"
+          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/calculette_V45_1.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/calculette_V45_1.ipa"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CalculEtte-IPA
-          path: ${{ runner.temp }}/calculette_V45_0.ipa
+          path: ${{ runner.temp }}/calculette_V45_1.ipa
           if-no-files-found: error
