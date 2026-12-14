@@ -13,6 +13,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         LocalizationSwizzler.installIfNeeded()   // V4.4 : langue de l'interface (locale)
         ThemeManager.shared.apply()
         NetworkStatus.shared.start()
+        TorService.shared.startupIfNeeded()   // 4.5.0 : préchauffe Tor dès l'ouverture si le mode est actif
         OfflineDownloadManager.shared.start()
         return true
     }

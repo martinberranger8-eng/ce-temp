@@ -161,6 +161,9 @@ final class Localizer {
 
     private init() {
         cache.countLimit = 4000
+        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.rebuildSession()
+        }
     }
 
     var isActive: Bool { language != .french }
@@ -536,12 +539,21 @@ final class TitleTranslator {
 
     private let cache = NSCache<NSString, NSString>()
     private var inFlight: [String: [(String) -> Void]] = [:]
-    private let session: URLSession = {
+    private var session: URLSession = Localizer.makeSession()
+
+    private static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 8
         c.httpMaximumConnectionsPerHost = 4
+        TorService.apply(to: c, route: .api)
         return URLSession(configuration: c)
-    }()
+    }
+
+    private func rebuildSession() {
+        let old = session
+        session = Localizer.makeSession()
+        old.finishTasksAndInvalidate()
+    }
 
     /// Affiche le titre (traduit si disponible), puis le remplace par la traduction dès qu'elle arrive.
     func apply(_ original: String, to label: UILabel) {

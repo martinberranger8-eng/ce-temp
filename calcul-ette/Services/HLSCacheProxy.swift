@@ -33,7 +33,7 @@ final class HLSCacheProxy {
         set { portLock.lock(); _port = newValue; portLock.unlock() }
     }
 
-    private let session: URLSession
+    private var session: URLSession
     private let cacheDir: URL
     private let userAgent = NativeMediaResourceLoader.defaultUserAgent
 
@@ -55,7 +55,7 @@ final class HLSCacheProxy {
     private let maxConcurrentPrefetch = 2
     private let maxWarmUpSegments = 2
 
-    private init() {
+    private static func makeConfiguration() -> URLSessionConfiguration {
         let config = URLSessionConfiguration.default
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.urlCache = nil
@@ -64,7 +64,26 @@ final class HLSCacheProxy {
         config.timeoutIntervalForResource = 180
         config.httpShouldSetCookies = false
         config.waitsForConnectivity = false
-        session = URLSession(configuration: config)
+        TorService.apply(to: config, route: .media)
+        return config
+    }
+
+    private func rebuildSession() {
+        let old = session
+        session = URLSession(configuration: Self.makeConfiguration())
+        old.finishTasksAndInvalidate()
+    }
+
+    private init() {
+        session = URLSession(configuration: Self.makeConfiguration())
+
+        NotificationCenter.default.addObserver(
+            forName: .torStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.rebuildSession()
+        }
 
         let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())

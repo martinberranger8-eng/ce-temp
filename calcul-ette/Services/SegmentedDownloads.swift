@@ -246,14 +246,15 @@ final class SegmentedTransfer: OfflineTransferHandle {
 
     // MARK: Sonde
 
-    private static let probeSession: URLSession = {
+    private static var probeSession: URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.timeoutIntervalForRequest = 8
         cfg.timeoutIntervalForResource = 12
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpShouldSetCookies = false
+        TorService.apply(to: cfg, route: .download)
         return URLSession(configuration: cfg)
-    }()
+    }
 
     /// Taille totale si le serveur accepte les plages (réponse 206 + Content-Range), sinon nil.
     static func probe(url: URL, referer: String, completion: @escaping (Int64?) -> Void) {

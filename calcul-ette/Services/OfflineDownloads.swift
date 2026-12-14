@@ -1115,7 +1115,7 @@ final class OfflineDownloadManager: NSObject {
               let url = VideoCell.rankedThumbnailURLs(for: video).first else { return }
         var req = URLRequest(url: url)
         req.setValue(NativeMediaResourceLoader.defaultUserAgent, forHTTPHeaderField: "User-Agent")
-        URLSession.shared.dataTask(with: req) { data, _, _ in
+        TorService.shared.sharedSession.dataTask(with: req) { data, _, _ in
             guard let data = data, UIImage(data: data) != nil else { return }
             MediaVault.writeSmallFile(data, to: dest)
             DispatchQueue.main.async { [weak self] in self?.notify(video.videoID) }

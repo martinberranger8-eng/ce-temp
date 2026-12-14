@@ -14,7 +14,7 @@ final class NativeImageLoader {
 
     private let cache = NSCache<NSString, UIImage>()
     private let urlCache: URLCache
-    private let session: URLSession
+    private var session: URLSession
     private let decodeQueue = DispatchQueue(label: "com.anonymousdev-1.calcul-ette.imageloader", qos: .userInitiated, attributes: .concurrent)
 
     private init() {
@@ -28,18 +28,15 @@ final class NativeImageLoader {
         )
         self.urlCache = cacheInstance
 
-        let configuration = URLSessionConfiguration.default
-        configuration.timeoutIntervalForRequest = 18
-        configuration.timeoutIntervalForResource = 30
-        configuration.httpMaximumConnectionsPerHost = 8
-        configuration.urlCache = cacheInstance
-        configuration.requestCachePolicy = .returnCacheDataElseLoad
-        configuration.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
-            "Referer": "https://www.pornhub.com/"
-        ]
-        session = URLSession(configuration: configuration)
+        session = URLSession(configuration: Self.makeConfiguration(urlCache: cacheInstance))
+
+        NotificationCenter.default.addObserver(
+            forName: .torStateChanged,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.rebuildSession()
+        }
 
         NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
@@ -48,6 +45,28 @@ final class NativeImageLoader {
         ) { [weak self] _ in
             self?.cache.removeAllObjects()
         }
+    }
+
+    private static func makeConfiguration(urlCache: URLCache) -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 18
+        configuration.timeoutIntervalForResource = 30
+        configuration.httpMaximumConnectionsPerHost = 8
+        configuration.urlCache = urlCache
+        configuration.requestCachePolicy = .returnCacheDataElseLoad
+        configuration.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Referer": "https://www.pornhub.com/"
+        ]
+        TorService.apply(to: configuration, route: .image)
+        return configuration
+    }
+
+    private func rebuildSession() {
+        let old = session
+        session = URLSession(configuration: Self.makeConfiguration(urlCache: urlCache))
+        old.finishTasksAndInvalidate()
     }
 
     func cachedImage(for url: URL) -> UIImage? {

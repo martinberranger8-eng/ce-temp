@@ -580,7 +580,7 @@ final class AccountSession {
         pageReq.cachePolicy = .reloadIgnoringLocalCacheData
         pageReq.timeoutInterval = 30
 
-        URLSession.shared.dataTask(with: pageReq) { [weak self] data, response, error in
+        TorService.shared.sharedSession.dataTask(with: pageReq) { [weak self] data, response, error in
             guard let self = self else { return }
             guard error == nil,
                   let data = data,
@@ -641,7 +641,7 @@ final class AccountSession {
             authReq.setValue(finalLoginURL.absoluteString, forHTTPHeaderField: "Referer")
             authReq.httpBody = payload.map { "\(self.formEncode($0.0))=\(self.formEncode($0.1))" }.joined(separator: "&").data(using: .utf8)
 
-            URLSession.shared.dataTask(with: authReq) { authData, _, authErr in
+            TorService.shared.sharedSession.dataTask(with: authReq) { authData, _, authErr in
                 guard authErr == nil, let authData = authData else {
                     self.finishOutcome(.failure("La requête d'authentification a échoué."), completion)
                     return
@@ -726,7 +726,7 @@ final class AccountSession {
         req.setValue(challenge.referer, forHTTPHeaderField: "Referer")
         req.httpBody = payload.map { "\(formEncode($0.0))=\(formEncode($0.1))" }.joined(separator: "&").data(using: .utf8)
 
-        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
+        TorService.shared.sharedSession.dataTask(with: req) { [weak self] data, _, err in
             guard let self = self else { return }
             guard err == nil,
                   let data = data,
@@ -803,7 +803,7 @@ final class AccountSession {
         followReq.cachePolicy = .reloadIgnoringLocalCacheData
         followReq.timeoutInterval = 25
 
-        URLSession.shared.dataTask(with: followReq) { [weak self] data, resp, _ in
+        TorService.shared.sharedSession.dataTask(with: followReq) { [weak self] data, resp, _ in
             if let finalHost = (resp as? HTTPURLResponse)?.url?.host, finalHost.hasSuffix("pornhub.com") {
                 self?.activeHost = finalHost
             }
@@ -846,7 +846,7 @@ final class AccountSession {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 20
 
-        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
+        TorService.shared.sharedSession.dataTask(with: req) { [weak self] data, resp, _ in
             guard let self = self else { return }
             if let host = (resp as? HTTPURLResponse)?.url?.host, host.hasSuffix("pornhub.com") {
                 self.activeHost = host

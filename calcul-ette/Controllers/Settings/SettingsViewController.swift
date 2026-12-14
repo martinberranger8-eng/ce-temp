@@ -65,6 +65,7 @@ final class SettingsViewController_V37: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Paramètres"
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .torStateChanged, object: nil)
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .always
 
@@ -123,6 +124,22 @@ final class SettingsViewController_V37: UIViewController {
     @objc private func onOfflineChanged(_ note: Notification) {
         if let id = note.object as? String, let e = OfflineDownloadManager.shared.entry(for: id), e.isActive { return }
         reloadRows()
+    }
+
+    private func presentTorModePicker() {
+        ThemeManager.shared.haptic()
+        let sheet = UIAlertController(title: "Réseau Tor",
+                                      message: "Hybride (recommandé) : API, recherche et métadonnées via Tor, vidéos et images en direct pour la vitesse. Tout via Tor : tout le trafic de l'app passe par Tor, vidéos incluses (plus lent). Les téléchargements hors ligne restent toujours en direct (limite iOS).",
+                                      preferredStyle: .actionSheet)
+        for m in TorService.Mode.allCases {
+            let mark = m == TorService.shared.mode ? " ✓" : ""
+            sheet.addAction(UIAlertAction(title: "\(m.label)\(mark)", style: .default) { _ in
+                TorService.shared.setMode(m)
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "Annuler", style: .cancel))
+        anchorSheet(sheet)
+        present(sheet, animated: true)
     }
 
     private func presentOfflineQualityPicker() {
@@ -742,7 +759,7 @@ final class SettingsViewController_V37: UIViewController {
         built.append(SectionModel(
             id: .vpn,
             header: "VPN externe",
-            footer: "calcul'ette vérifie qu'un VPN externe est actif (Mullvad, NordVPN, Proton VPN, Surfshark, ExpressVPN, CyberGhost, PIA, IVPN, Windscribe, WireGuard, OpenVPN…). La vérification se fait en arrière-plan dès l'ouverture, avant même le déverrouillage ; l'alerte s'affiche juste après le déverrouillage. Aucun message si le VPN est connecté.",
+            footer: "calcul'ette vérifie qu'un VPN externe est actif (Mullvad, NordVPN, Proton VPN, Surfshark, ExpressVPN, CyberGhost, PIA, IVPN, Windscribe, WireGuard, OpenVPN…). La vérification se fait en arrière-plan dès l'ouverture, avant même le déverrouillage ; l'alerte s'affiche juste après le déverrouillage. Aucun message si le VPN est connecté. Tor embarqué : le mode choisi ci-dessous route tout ou partie du trafic par le réseau Tor, sans profil VPN ni réglage système ; en mode Hybride les vidéos restent en direct pour la vitesse.",
             rows: [
                 RowItem(
                     id: "vpn_status",
@@ -788,6 +805,38 @@ final class SettingsViewController_V37: UIViewController {
                     badgeColor: .systemGray,
                     kind: .action(destructive: false, tint: accent) {
                         VPNGuard.openVPNSettings()
+                    }
+                ),
+                RowItem(
+                    id: "tor_mode",
+                    title: "Réseau Tor (sans profil VPN)",
+                    subtitle: TorService.shared.mode.detail,
+                    symbol: "shield.lefthalf.filled",
+                    badgeColor: TorService.shared.mode == .off ? .systemGray : .systemPurple,
+                    kind: .valueNavigation(detail: TorService.shared.mode.label) { [weak self] in
+                        ThemeManager.shared.haptic()
+                        self?.presentTorModePicker()
+                    }
+                ),
+                RowItem(
+                    id: "tor_status",
+                    title: "État de Tor",
+                    subtitle: TorService.shared.state.label,
+                    symbol: "circle.hexagongrid.fill",
+                    badgeColor: TorService.shared.state.isHealthy
+                        ? UIColor.systemGreen
+                        : (TorService.shared.state == .off ? .systemGray : .systemOrange),
+                    kind: .info(detail: "")
+                ),
+                RowItem(
+                    id: "tor_identity",
+                    title: "Nouvelle identité Tor",
+                    subtitle: "Nouveaux circuits · relais de sortie différent",
+                    symbol: "arrow.triangle.2.circlepath",
+                    badgeColor: .systemTeal,
+                    kind: .action(destructive: false, tint: accent) { [weak self] in
+                        TorService.shared.newIdentity()
+                        self?.showBanner("Tor : nouvelle identité demandée")
                     }
                 )
             ]

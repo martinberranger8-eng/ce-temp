@@ -58,6 +58,9 @@ final class ModernAPIService {
 
     private init() {
         AccountSession.shared.ensureFreshCookies()
+        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.rebuildAnonymousSession()
+        }
     }
 
     // MARK: - Networking
@@ -95,14 +98,23 @@ final class ModernAPIService {
         return req
     }
 
-    private lazy var anonymousSession: URLSession = {
+    private var anonymousSession: URLSession = ModernAPIService.makeAnonymousSession()
+
+    private static func makeAnonymousSession() -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpCookieStorage = nil
         cfg.timeoutIntervalForRequest = 20
+        TorService.apply(to: cfg, route: .api)
         return URLSession(configuration: cfg)
-    }()
+    }
+
+    private func rebuildAnonymousSession() {
+        let old = anonymousSession
+        anonymousSession = ModernAPIService.makeAnonymousSession()
+        old.finishTasksAndInvalidate()
+    }
 
     /// Performs an HTTP GET completely isolated from the user's logged-in account cookies
     /// (sending only age-gate cookies) so inspecting a video sheet (`VideoDetailViewController`)
@@ -127,7 +139,7 @@ final class ModernAPIService {
 
     private func dataWithResponse(with req: URLRequest) async throws -> (Data, HTTPURLResponse?) {
         try await withCheckedThrowingContinuation { cont in
-            URLSession.shared.dataTask(with: req) { data, resp, err in
+            TorService.shared.sharedSession.dataTask(with: req) { data, resp, err in
                 if let err = err { cont.resume(throwing: err); return }
                 guard let data = data else { cont.resume(throwing: ModernAPIError.noData); return }
                 let http = resp as? HTTPURLResponse
