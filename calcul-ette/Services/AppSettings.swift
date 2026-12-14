@@ -109,6 +109,7 @@ final class AppSettings {
         static let biometricsEnabled = "v36.biometricsEnabled"
         static let privacyBlurInSwitcher = "v36.privacyBlurInSwitcher"
         static let preferredVideoQuality = "v36.preferredVideoQuality"
+        static let playbackQuality = "v45.playbackQuality"
         static let startVideosMuted = "v36.startVideosMuted"
         static let allowPictureInPicture = "v36.allowPictureInPicture"
         static let autoPlayOnOpen = "v36.autoPlayOnOpen"
@@ -260,6 +261,13 @@ final class AppSettings {
     var preferredVideoQuality: VideoQuality {
         get { VideoQuality(rawValue: defaults.string(forKey: Keys.preferredVideoQuality) ?? "") ?? .auto720 }
         set { defaults.set(newValue.rawValue, forKey: Keys.preferredVideoQuality); notifyChanged() }
+    }
+
+    /// V4.5.2 : qualité de lecture choisie par appui long sur « Lire » (0 = Auto / ordre d'origine,
+    /// sinon 1080 / 720 / 480 : les flux les plus proches de la cible sont essayés en premier).
+    var playbackQuality: Int {
+        get { defaults.integer(forKey: Keys.playbackQuality) }
+        set { defaults.set(newValue, forKey: Keys.playbackQuality); notifyChanged() }
     }
 
     var startVideosMuted: Bool {

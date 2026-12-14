@@ -923,12 +923,35 @@ final class VideoDetailViewController: UIViewController {
             self?.pendingRecordMode = mode
             self?.startPlayback(fromBeginning: false)
         }
+        // V4.5.2 : la qualité se choisit ici — le menu est réévalué à CHAQUE appui long
+        // (UIDeferredMenuElement.uncached) pour que la coche soit toujours à jour.
+        let qualityMenu = UIDeferredMenuElement.uncached { [weak self] completion in
+            completion(self?.makeQualityActions() ?? [])
+        }
         return UIMenu(children: [
             UIAction(title: "Lire depuis le début", image: UIImage(systemName: "backward.end.fill")) { [weak self] _ in
                 self?.startPlayback(fromBeginning: true)
             },
-            UIMenu(title: "Lire et filmer", image: UIImage(systemName: "video.fill"), children: filmActions)
+            UIMenu(title: "Lire et filmer", image: UIImage(systemName: "video.fill"), children: filmActions),
+            UIMenu(title: "Qualité de lecture", image: UIImage(systemName: "banner.2.horizontal"), children: [qualityMenu])
         ])
+    }
+
+    private func makeQualityActions() -> [UIAction] {
+        let current = AppSettings.shared.playbackQuality
+        let options: [(Int, String, String)] = [
+            (0, "Auto (ordre du site)", "wand.and.stars"),
+            (1080, "1080p Full HD", "4k.tv"),
+            (720, "720p HD", "tv"),
+            (480, "480p (économique)", "tv.fill")
+        ]
+        return options.map { (value, title, symbol) in
+            UIAction(title: title,
+                     image: UIImage(systemName: symbol),
+                     state: current == value ? .on : .off) { _ in
+                AppSettings.shared.playbackQuality = value
+            }
+        }
     }
 
     /// Transmet les infos vidéo au lecteur + le mode caméra UNIQUEMENT s'il a été choisi.

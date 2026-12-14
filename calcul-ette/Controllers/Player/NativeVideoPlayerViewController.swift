@@ -96,8 +96,26 @@ final class NativeVideoPlayerViewController: AVPlayerViewController, UIGestureRe
     init(candidates: [ModernAPIService.StreamCandidate]) {
         var list: [Attempt] = []
         let ordered: [ModernAPIService.StreamCandidate] = {
+            var base: [ModernAPIService.StreamCandidate] = candidates
+            // V4.5.2 : qualité choisie par appui long sur « Lire » — les flux les plus proches
+            // de la cible (sans la dépasser) sont essayés en premier.
+            let target = AppSettings.shared.playbackQuality
+            if target > 0, base.count > 1 {
+                base = base.enumerated().sorted { a, b in
+                    let ha = StreamQualityHint.height(fromDetail: a.element.detail)
+                    let hb = StreamQualityHint.height(fromDetail: b.element.detail)
+                    let okA = (ha > 0 && ha <= target) ? 1 : 0
+                    let okB = (hb > 0 && hb <= target) ? 1 : 0
+                    if okA != okB { return okA > okB }
+                    if okA == 1 && ha != hb { return ha > hb }
+                    let da = abs(ha - target), db = abs(hb - target)
+                    if da != db { return da < db }
+                    return a.offset < b.offset
+                }.map { $0.element }
+                return base
+            }
             guard AppSettings.shared.lowBandwidthMode else { return candidates }
-            return candidates.enumerated().sorted { a, b in
+            return base.enumerated().sorted { a, b in
                 let ha = StreamQualityHint.height(fromDetail: a.element.detail)
                 let hb = StreamQualityHint.height(fromDetail: b.element.detail)
                 let okA = (ha > 0 && ha <= 480) ? 1 : 0

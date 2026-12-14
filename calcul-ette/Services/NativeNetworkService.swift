@@ -87,7 +87,7 @@ extension String {
         return self.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 }
-// MARK: - Réseau Tor (4.5.1) — client Tor embarqué, REMPLACE le VPN : tout le trafic y passe
+// MARK: - Réseau Tor (4.5.2) — client Tor embarqué, REMPLACE le VPN : tout le trafic y passe
 
 extension Notification.Name {
     static let torStateChanged = Notification.Name("torStateChanged_V45")
@@ -149,10 +149,15 @@ final class TorService {
 
     static let socksPort: Int = 39050
     private static let modeKey = "torMode_V45"
+    private static let progressBannerID = "tor-progress"
+    private static let okBannerID = "tor-progress-ok"
+    private static let failBannerID = "tor-progress-fail"
 
     private(set) var mode: Mode = .off
     private(set) var state: State = .off
     private(set) var torLogTail: [String] = []
+    private var lastShownPct = -1
+    private var lastProxyReady = false
 
     private static var activeProxy: [AnyHashable: Any]?
     private static var proxyReady = false
@@ -166,7 +171,7 @@ final class TorService {
     private var pollCount = 0
     private var guardTimer: DispatchSourceTimer?
     private var guardDeadline = DispatchTime.now()
-    private var retryDone = false
+    private var restartPending = false
 
     /// Session partagée réacheminée (compte, scraping ponctuel, vignettes hors ligne…).
     private(set) var sharedSession: URLSession = URLSession(configuration: TorService.sharedConfig())
@@ -174,23 +179,44 @@ final class TorService {
     static let shared = TorService()
 
     private init() {
-        NotificationCenter.default.addObserver(self, selector: #selector(onTorStateChanged), name: .torStateChanged, object: nil)
+        let nc = NotificationCenter.default
+        nc.addObserver(self, selector: #selector(onTorStateChanged), name: .torStateChanged, object: nil)
+        // Le leurre calculatrice ne doit rien montrer : on masque la bannière dès le verrouillage
+        // et on la réaffiche au déverrouillage si Tor se connecte toujours.
+        nc.addObserver(self, selector: #selector(onAppLockChanged), name: .didEngageAppLock, object: nil)
+        nc.addObserver(self, selector: #selector(onAppLockChanged), name: .didUnlockApp, object: nil)
     }
 
     @objc private func onTorStateChanged() {
-        rebuildSharedSession()
+        syncProxySession()
+        presentStateBanner()
+    }
+
+    @objc private func onAppLockChanged() {
+        if AppLockManager.shared.isLocked {
+            TopBannerCenter.shared.dismiss(id: TorService.progressBannerID)
+            TopBannerCenter.shared.dismiss(id: TorService.okBannerID)
+            TopBannerCenter.shared.dismiss(id: TorService.failBannerID)
+        } else {
+            presentStateBanner()
+        }
+    }
+
+    /// Ne reconstruit la session partagée QUE quand la disponibilité du proxy change
+    /// (les événements BOOTSTRAP arrivent très souvent : éviter de recreer la session à chaque fois).
+    private func syncProxySession() {
+        let ready = TorService.proxyReady
+        guard ready != lastProxyReady else { return }
+        lastProxyReady = ready
+        let old = sharedSession
+        sharedSession = URLSession(configuration: TorService.sharedConfig())
+        old.finishTasksAndInvalidate()
     }
 
     private static func sharedConfig() -> URLSessionConfiguration {
         let cfg = URLSessionConfiguration.default
         apply(to: cfg, route: .api)
         return cfg
-    }
-
-    private func rebuildSharedSession() {
-        let old = sharedSession
-        sharedSession = URLSession(configuration: TorService.sharedConfig())
-        old.finishTasksAndInvalidate()
     }
 
     // MARK: Routage des sessions
@@ -214,6 +240,56 @@ final class TorService {
         ]
     }
 
+    // MARK: Bannière de progression (jamais dans le leurre calculatrice)
+
+    private func presentStateBanner() {
+        guard !AppLockManager.shared.isLocked else { return }
+        switch state {
+        case .bootstrapping(let pct):
+            // Pas trop de clignotements : on rafraîchit la bannière tous les ~20 % (+ le départ).
+            let step = (pct / 20) * 20
+            guard lastShownPct < 0 || step != lastShownPct else { return }
+            lastShownPct = step
+            TopBannerCenter.shared.dismiss(id: TorService.failBannerID)
+            TopBannerCenter.shared.show(
+                id: TorService.progressBannerID,
+                style: .info,
+                title: "Connexion à Tor — \(pct) %",
+                message: "Tor remplace le VPN : tout le trafic de l'app passera par le réseau dès la connexion. Le premier démarrage peut prendre 1 à 3 minutes.",
+                actions: [],
+                autoHide: nil
+            )
+        case .ready:
+            lastShownPct = -1
+            TopBannerCenter.shared.dismiss(id: TorService.progressBannerID)
+            TopBannerCenter.shared.dismiss(id: TorService.failBannerID)
+            TopBannerCenter.shared.show(
+                id: TorService.okBannerID,
+                style: .success,
+                title: "Tor connecté ✓",
+                message: "Tout le trafic de l'app passe désormais par le réseau Tor.",
+                actions: [],
+                autoHide: 3
+            )
+        case .failed:
+            lastShownPct = -1
+            TopBannerCenter.shared.dismiss(id: TorService.progressBannerID)
+            TopBannerCenter.shared.show(
+                id: TorService.failBannerID,
+                style: .warning,
+                title: "Tor : échec de connexion",
+                message: "Diagnostic complet et relance dans Réglages › VPN externe › État de Tor.",
+                actions: [],
+                autoHide: 7
+            )
+        default:
+            lastShownPct = -1
+            TopBannerCenter.shared.dismiss(id: TorService.progressBannerID)
+            TopBannerCenter.shared.dismiss(id: TorService.failBannerID)
+            TopBannerCenter.shared.dismiss(id: TorService.okBannerID)
+        }
+    }
+
     // MARK: Cycle de vie
 
     func startupIfNeeded() {
@@ -230,23 +306,42 @@ final class TorService {
     }
 
     func setMode(_ newMode: Mode) {
+        let previous = mode
         mode = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: TorService.modeKey)
         if newMode == .off {
-            stopTor()
+            // Désactivation : on coupe le routage immédiatement mais on LAISSE le client Tor
+            // tourner en arrière-plan (réactivation instantanée, et évite tout double démarrage).
+            TorService.activeProxy = nil
+            TorService.proxyReady = false
+            if previous != .off, case .ready = state {
+                // le client reste chaud : l'état reflète le routage
+                state = .idle
+            }
+            NotificationCenter.default.post(name: .torStateChanged, object: nil)
         } else {
-            retryDone = false
-            startTor()
+            if thread == nil {
+                startTor()
+            } else {
+                // Client déjà chaud : réactiver le routage tout de suite.
+                if case .ready = state {
+                    TorService.activeProxy = TorService.socksProxyDictionary()
+                    TorService.proxyReady = true
+                }
+                NotificationCenter.default.post(name: .torStateChanged, object: nil)
+            }
         }
-        NotificationCenter.default.post(name: .torStateChanged, object: nil)
     }
 
-    /// Arrêt + redémarrage complet du client Tor.
+    /// Arrêt complet + redémarrage du client Tor (bouton « Relancer Tor »).
     func restartTor() {
+        guard !restartPending else { return }
+        restartPending = true
         stopTor()
-        retryDone = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-            guard let self = self, self.mode != .off else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
+            guard let self = self else { return }
+            self.restartPending = false
+            guard self.mode != .off else { return }
             self.startTor()
         }
     }
@@ -257,16 +352,13 @@ final class TorService {
     }
 
     private func startTor() {
-        guard thread == nil else { return } // déjà démarré
+        guard thread == nil, !restartPending else { return }
         TorService.proxyReady = false
         TorService.activeProxy = nil
         torLogTail = []
+        lastShownPct = -1
         state = .idle
         NotificationCenter.default.post(name: .torStateChanged, object: nil)
-
-        let dir = TorService.dataDirectory()
-        let logURL = dir.appendingPathComponent("tor.log")
-        try? FileManager.default.removeItem(at: logURL)
 
         let conf = TorConfiguration()
         conf.ignoreMissingTorrc = true
@@ -274,8 +366,11 @@ final class TorService {
         conf.autoControlPort = true
         conf.clientOnly = true
         conf.avoidDiskWrites = true
-        conf.dataDirectory = dir
-        conf.logfile = logURL
+        // IMPORTANT : chemin SANS espace (« Library/TorData »). Un espace dans le chemin du
+        // journal rend la ligne Log de tor invalide → tor appelle exit() et tue le processus.
+        conf.dataDirectory = TorService.dataDirectory()
+        let logURL = TorService.dataDirectory().appendingPathComponent("tor.log")
+        try? FileManager.default.removeItem(at: logURL)
         conf.options["SocksPort"] = "127.0.0.1:\(TorService.socksPort)"
         conf.options["Log"] = "notice file \(logURL.path)"
         configuration = conf
@@ -297,6 +392,7 @@ final class TorService {
         if let obs = circuitObserver { controller?.removeObserver(obs) }
         progressObserver = nil
         circuitObserver = nil
+        // TORController.disconnect envoie SIGNAL SHUTDOWN à tor avant de fermer le canal.
         controller?.disconnect()
         controller = nil
         thread?.cancel()
@@ -312,11 +408,12 @@ final class TorService {
         NotificationCenter.default.post(name: .torStateChanged, object: nil)
     }
 
+    /// Dossier de données Tor : `Library/TorData` (sans espace, persistant, hors « Fichiers »).
     private static func dataDirectory() -> URL {
         let fm = FileManager.default
-        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+        let base = fm.urls(for: .libraryDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        let dir = base.appendingPathComponent("Tor", isDirectory: true)
+        let dir = base.appendingPathComponent("TorData", isDirectory: true)
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
         return dir
     }
@@ -328,7 +425,7 @@ final class TorService {
         let work = DispatchWorkItem { [weak self] in
             guard let self = self, let conf = self.configuration else { return }
             self.pollWork = nil
-            guard self.mode != .off else { return }
+            guard self.mode != .off, !self.restartPending else { return }
             if let file = conf.controlPortFile, FileManager.default.fileExists(atPath: file.path) {
                 self.connectController(conf: conf)
                 return
@@ -346,16 +443,9 @@ final class TorService {
 
     private func handleStartupFailure(reason: String) {
         torLogTail = TorService.readLogTail()
-        if !retryDone {
-            retryDone = true
-            state = .failed("\(reason) — relance automatique…")
-            notifyState()
-            restartTor()
-        } else {
-            let detail = torLogTail.last { !$0.isEmpty } ?? reason
-            state = .failed(detail)
-            notifyState()
-        }
+        let detail = torLogTail.last { !$0.isEmpty } ?? reason
+        state = .failed(detail)
+        notifyState()
     }
 
     private func connectController(conf: TorConfiguration) {
@@ -423,7 +513,7 @@ final class TorService {
                 DispatchQueue.main.async { self.stopGuard() }
                 return
             }
-            if DispatchTime.now() > self.guardDeadline, self.controller != nil {
+            if DispatchTime.now() > self.guardDeadline, self.controller != nil, !self.restartPending {
                 self.controller?.setConfForKey("DisableNetwork", withValue: "1")
                 self.controller?.setConfForKey("DisableNetwork", withValue: "0")
                 self.guardDeadline = DispatchTime.now() + 30
@@ -441,8 +531,7 @@ final class TorService {
     // MARK: Diagnostics (visibles dans l'app)
 
     static func readLogTail(maxLines: Int = 14) -> [String] {
-        let dir = dataDirectory()
-        let logURL = dir.appendingPathComponent("tor.log")
+        let logURL = dataDirectory().appendingPathComponent("tor.log")
         guard let raw = try? String(contentsOf: logURL, encoding: .utf8) else { return [] }
         let lines = raw.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         return Array(lines.suffix(maxLines))
