@@ -166,7 +166,7 @@ final class TorService {
     private var circuitsWereEstablished = false
 
     private static var activeProxy: [AnyHashable: Any]?
-    private static var activeProxyConfigurations: [AnyObject]?
+    private static var activeProxyConfigurations: [Any]?
     private static var proxyReady = false
 
     private var thread: TorThread?
