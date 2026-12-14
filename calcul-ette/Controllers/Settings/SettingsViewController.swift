@@ -1641,7 +1641,7 @@ final class SupportFooterView_V44: UIView {
         header.textColor = .secondaryLabel
 
         var kofi = UIButton.Configuration.filled()
-        kofi.title = Localizer.shared.translate("Me soutenir sur Ko-fi" as String)
+        kofi.title = Localizer.shared.translate("Me soutenir sur Ko-fi") as String
         kofi.image = SupportLinks.kofiCupImage
         kofi.imagePadding = 10
         kofi.baseBackgroundColor = SupportLinks.kofiBlue
@@ -1662,7 +1662,7 @@ final class SupportFooterView_V44: UIView {
         kofiButton.addAction(UIAction { _ in SupportLinks.open(SupportLinks.kofiURL) }, for: .touchUpInside)
 
         var gh = UIButton.Configuration.filled()
-        gh.title = Localizer.shared.translate("Mon GitHub" as String)
+        gh.title = Localizer.shared.translate("Mon GitHub") as String
         gh.subtitle = SupportLinks.githubDisplay
         gh.image = SupportLinks.githubMarkImage
         gh.imagePadding = 12
