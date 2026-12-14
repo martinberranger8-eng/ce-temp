@@ -389,9 +389,9 @@ final class TorService {
             attachController(conf: conf)
             return
         }
-        if TorThread.activeThread != nil, let conf = configuration {
+        if TorThread.active != nil, let conf = configuration {
             // Thread démarré par une instance précédente du même processus.
-            thread = TorThread.activeThread
+            thread = TorThread.active
             attachController(conf: conf)
             return
         }
@@ -578,30 +578,39 @@ final class TorService {
 
     private func markReady(controller c: TorController) {
         guard !TorService.proxyReady else { return }
-        // Port SOCKS réel choisi par tor (« SocksPort auto ») :
-        c.getInfo(forKeys: ["net/listeners/socks"]) { [weak self] values in
-            guard let self = self else { return }
-            var port: Int?
-            if let listener = values.first {
-                let parts = listener.split(separator: ":")
-                if let last = parts.last { port = Int(last) }
+        // Port SOCKS réel choisi par tor (« SocksPort auto ») : il est dans le journal —
+        // « Opened Socks listener on 127.0.0.1:XXXXX » (format garanti par tor).
+        resolveSocksPort(attempt: 0)
+    }
+
+    private func resolveSocksPort(attempt: Int) {
+        var port: Int?
+        let log = TorService.readLogTail(maxLines: 200)
+        for line in log.reversed() {
+            if let range = line.range(of: "Opened Socks listener on 127.0.0.1:") {
+                let digits = line[range.upperBound...].prefix { $0.isNumber }
+                if let p = Int(digits), p > 0 {
+                    port = p
+                    break
+                }
             }
-            if port == nil { port = TorService.fallbackSocksPort() }
-            guard let resolved = port else {
-                self.handleStartupFailure(reason: "écoute SOCKS introuvable")
-                return
-            }
+        }
+        if let resolved = port {
             self.socksPort = resolved
             self.circuitsWereEstablished = true
             TorService.activateProxy(port: resolved)
             self.stopGuard()
             self.state = .ready
             self.notifyState()
+            return
         }
-    }
-
-    private static func fallbackSocksPort() -> Int? {
-        nil
+        if attempt >= 10 {
+            handleStartupFailure(reason: "écoute SOCKS introuvable dans le journal")
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            self?.resolveSocksPort(attempt: attempt + 1)
+        }
     }
 
     // MARK: Garde-fou anti-blocage (HUP si le bootstrap stagne, échec après 2 HUP)
