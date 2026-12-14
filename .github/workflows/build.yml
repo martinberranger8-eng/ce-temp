@@ -3,21 +3,56 @@ name: Build calcul'ette IPA
 on:
   workflow_dispatch: {}
 
-permissions: {}
+permissions:
+  contents: read
 
 jobs:
   ipa:
-    uses: Jeho974/ipa-build-template/.github/workflows/build-unsigned-ipa.yml@main
-    permissions:
-      contents: write
-    with:
-      kind: xcode
-      project_dir: .
-      project: calcul-ette.xcodeproj
-      scheme: calcul-ette
-      app_name: calculette
-      configuration: Release
-      runner: macos-26
-      bundle_id: com.anonymousdev-1.calcul-ette
-      source_name: calcul'ette
-      release: false
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode
+        run: |
+          XCODE=$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)
+          echo "Xcode: $XCODE"
+          sudo xcode-select -s "$XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install CocoaPods dependencies
+        run: |
+          if ! command -v pod >/dev/null 2>&1; then
+            brew install cocoapods
+          fi
+          pod install
+
+      - name: Build (xcodebuild archive)
+        run: |
+          set -o pipefail
+          xcodebuild -workspace calcul-ette.xcworkspace -scheme "calcul-ette" -configuration Release \
+            -sdk iphoneos -destination "generic/platform=iOS" \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" archive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tail -120
+
+      - name: Package Unsigned IPA
+        run: |
+          APP=$(find "$RUNNER_TEMP/app.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -1)
+          echo "APP=$APP"
+          rm -rf "$APP/_CodeSignature" "$APP/embedded.mobileprovision"
+          echo "=== Info.plist vérifiée ==="
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
+          mkdir -p "$RUNNER_TEMP/pkg/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
+          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/calculette_V45_0.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/calculette_V45_0.ipa"
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CalculEtte-IPA
+          path: ${{ runner.temp }}/calculette_V45_0.ipa
+          if-no-files-found: error
