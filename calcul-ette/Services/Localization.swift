@@ -161,9 +161,6 @@ final class Localizer {
 
     private init() {
         cache.countLimit = 4000
-        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.rebuildSession()
-        }
     }
 
     var isActive: Bool { language != .french }
@@ -539,7 +536,7 @@ final class TitleTranslator {
 
     private let cache = NSCache<NSString, NSString>()
     private var inFlight: [String: [(String) -> Void]] = [:]
-    private var session: URLSession = Localizer.makeSession()
+    private var session: URLSession = TitleTranslator.makeSession()
 
     private static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.ephemeral
@@ -551,8 +548,14 @@ final class TitleTranslator {
 
     private func rebuildSession() {
         let old = session
-        session = Localizer.makeSession()
+        session = TitleTranslator.makeSession()
         old.finishTasksAndInvalidate()
+    }
+
+    private init() {
+        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
+            self?.rebuildSession()
+        }
     }
 
     /// Affiche le titre (traduit si disponible), puis le remplace par la traduction dès qu'elle arrive.

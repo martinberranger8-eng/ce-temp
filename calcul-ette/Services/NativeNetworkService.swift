@@ -173,6 +173,8 @@ final class TorService {
     /// Session partagée réacheminée (compte, scraping ponctuel, vignettes hors ligne…).
     private(set) var sharedSession: URLSession = URLSession(configuration: TorService.sharedConfig())
 
+    static let shared = TorService()
+
     private init() {
         NotificationCenter.default.addObserver(self, selector: #selector(onTorStateChanged), name: .torStateChanged, object: nil)
     }
@@ -211,10 +213,12 @@ final class TorService {
     }
 
     private static func socksProxyDictionary() -> [AnyHashable: Any] {
+        // Valeurs des constantes CFNetwork (non exposées en Swift) :
+        // kCFStreamPropertySOCKSProxyHost / Port / Version + kCFStreamSocketSOCKSVersion5
         [
-            kCFStreamPropertySOCKSProxyHost as AnyHashable: "127.0.0.1",
-            kCFStreamPropertySOCKSProxyPort as AnyHashable: socksPort,
-            kCFStreamPropertySOCKSProxyVersion as AnyHashable: kCFStreamSocketSOCKSVersion5
+            "kCFStreamPropertySOCKSProxyHost" as AnyHashable: "127.0.0.1",
+            "kCFStreamPropertySOCKSProxyPort" as AnyHashable: socksPort,
+            "kCFStreamPropertySOCKSProxyVersion" as AnyHashable: "kCFStreamSocketSOCKSVersion5"
         ]
     }
 
