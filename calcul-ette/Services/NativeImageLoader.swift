@@ -56,7 +56,7 @@ final class NativeImageLoader {
         configuration.requestCachePolicy = .returnCacheDataElseLoad
         configuration.httpAdditionalHeaders = [
             "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
-            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+            "Accept": Self.imageAcceptHeader,
             "Referer": "https://www.pornhub.com/"
         ]
         TorService.apply(to: configuration, route: .image)
@@ -67,6 +67,55 @@ final class NativeImageLoader {
         let old = session
         session = URLSession(configuration: Self.makeConfiguration(urlCache: urlCache))
         old.finishTasksAndInvalidate()
+    }
+
+    /// iOS 15 et moins ne décodent PAS l'AVIF (décodeur ImageIO disponible à partir d'iOS 16).
+    /// Sur les vieux iPhone (ex. iPhone 7 sous iOS 15), ne JAMAIS l'annoncer au CDN, sinon le
+    /// serveur répond en AVIF et UIImage(data:) échoue → miniatures qui ne se chargent pas.
+    /// WebP est décodable depuis iOS 14 : on le garde.
+    private static var imageAcceptHeader: String {
+        if #available(iOS 16.0, *) {
+            return "image/avif,image/webp,image/apng,image/*,*/*;q=0.8"
+        }
+        return "image/webp,image/jpeg,image/png,image/*;q=0.8,*/*;q=0.8"
+    }
+
+    /// Signature d'un conteneur AVIF (boîte `ftyp` avec la marque `avif`).
+    private static func looksLikeAvif(_ data: Data) -> Bool {
+        guard data.count > 12 else { return false }
+        let ftyp = String(data: data.subdata(in: 4..<8), encoding: .ascii)
+        guard ftyp == "ftyp" else { return false }
+        return data.subdata(in: 8..<12).range(of: Data("avif".utf8)) != nil
+    }
+
+    /// Session unique de secours : Accept strict JPEG/PNG (aucune négociation moderne).
+    private static let fallbackJPEGSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 18
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "Accept": "image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5",
+            "Referer": "https://www.pornhub.com/"
+        ]
+        return URLSession(configuration: cfg)
+    }()
+
+    /// Décodage downsampled via ImageIO : taille maximale ~1600 px (largement au-dessus de
+    /// l'affichage des vignettes, même iPad Pro). Évite de décoder des images de plusieurs
+    /// mégapixels en mémoire → fluidité et RAM ÷ 4 sur les vieux appareils (iPhone 7 : 2 Go).
+    private static func downsampledImage(from data: Data, maxPixel: CGFloat = 1600) -> UIImage? {
+        let srcOptions: [CFString: Any] = [kCGImageSourceShouldCache: false]
+        guard let src = CGImageSourceCreateWithData(data as CFData, srcOptions as CFDictionary) else { return nil }
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixel,
+            kCGImageSourceCreateThumbnailWithTransform: true
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, thumbOptions as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg, scale: 1, orientation: .up)
     }
 
     func cachedImage(for url: URL) -> UIImage? {
@@ -105,8 +154,27 @@ final class NativeImageLoader {
 
             let trimBars = AppSettings.shared.trimThumbnailBlackBars
             self.decodeQueue.async { [weak self] in
-                guard let self = self,
-                      let rawImage = UIImage(data: data) else {
+                guard let self = self else {
+                    DispatchQueue.main.async { completion(nil) }
+                    return
+                }
+                // V4.5.4 : décodage downsampled (ImageIO) — faible empreinte mémoire.
+                var rawImage = Self.downsampledImage(from: data) ?? UIImage(data: data)
+                // Filet : si le CDN a répondu en AVIF malgré l'Accept (ou vieille URL en cache),
+                // on re-télécharge une fois en JPEG strict.
+                if rawImage == nil, Self.looksLikeAvif(data) {
+                    var jpegData: Data?
+                    let sem = DispatchSemaphore(value: 0)
+                    Self.fallbackJPEGSession.dataTask(with: url) { d, _, _ in
+                        jpegData = d
+                        sem.signal()
+                    }.resume()
+                    _ = sem.wait(timeout: .now() + 20)
+                    if let jd = jpegData {
+                        rawImage = Self.downsampledImage(from: jd) ?? UIImage(data: jd)
+                    }
+                }
+                guard let rawImage = rawImage else {
                     DispatchQueue.main.async { completion(nil) }
                     return
                 }
