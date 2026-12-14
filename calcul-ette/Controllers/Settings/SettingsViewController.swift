@@ -144,9 +144,17 @@ final class SettingsViewController_V37: UIViewController {
 
     private func presentTorStatusAlert() {
         ThemeManager.shared.haptic()
+        let report = TorService.shared.diagnosticText
         let alert = UIAlertController(title: "État de Tor",
-                                      message: TorService.shared.diagnosticText,
+                                      message: report,
                                       preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "Copier le rapport", style: .default) { _ in
+            UIPasteboard.general.string = report
+            TopBannerCenter.shared.show(id: "tor-report-copied", style: .success,
+                                        title: "Rapport copié ✓",
+                                        message: "Le rapport complet de Tor est dans le presse-papiers.",
+                                        actions: [], autoHide: 2.5)
+        })
         alert.addAction(UIAlertAction(title: "Relancer Tor", style: .default) { _ in
             TorService.shared.restartTor()
         })

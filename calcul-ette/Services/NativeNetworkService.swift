@@ -87,7 +87,10 @@ extension String {
         return self.addingPercentEncoding(withAllowedCharacters: allowed) ?? ""
     }
 }
-// MARK: - Réseau Tor (4.5.2) — client Tor embarqué, REMPLACE le VPN : tout le trafic y passe
+// MARK: - Réseau Tor (4.5.3) — client Tor embarqué, REMPLACE le VPN : tout le trafic y passe
+// Patterns validés par OnionBrowser 3.5 (TorManager.swift) : SocksPort auto + écoute réelle
+// interrogée au contrôleur, réutilisation du client via TorThread.activeThread, retries de
+// connexion (le fichier de contrôle apparaît avant le listener), proxy NWEndpoint iOS 17+.
 
 extension Notification.Name {
     static let torStateChanged = Notification.Name("torStateChanged_V45")
@@ -147,7 +150,6 @@ final class TorService {
         case download   // sondes et téléchargements avant-plan
     }
 
-    static let socksPort: Int = 39050
     private static let modeKey = "torMode_V45"
     private static let progressBannerID = "tor-progress"
     private static let okBannerID = "tor-progress-ok"
@@ -155,11 +157,15 @@ final class TorService {
 
     private(set) var mode: Mode = .off
     private(set) var state: State = .off
+    /// Port SOCKS réellement ouvert par tor (choisi par le système via « SocksPort auto »).
+    private(set) var socksPort: Int?
     private(set) var torLogTail: [String] = []
     private var lastShownPct = -1
     private var lastProxyReady = false
+    private var circuitsWereEstablished = false
 
     private static var activeProxy: [AnyHashable: Any]?
+    private static var activeProxyConfigurations: [AnyObject]?
     private static var proxyReady = false
 
     private var thread: TorThread?
@@ -171,6 +177,7 @@ final class TorService {
     private var pollCount = 0
     private var guardTimer: DispatchSourceTimer?
     private var guardDeadline = DispatchTime.now()
+    private var guardHups = 0
     private var restartPending = false
 
     /// Session partagée réacheminée (compte, scraping ponctuel, vignettes hors ligne…).
@@ -203,7 +210,7 @@ final class TorService {
     }
 
     /// Ne reconstruit la session partagée QUE quand la disponibilité du proxy change
-    /// (les événements BOOTSTRAP arrivent très souvent : éviter de recreer la session à chaque fois).
+    /// (les événements BOOTSTRAP arrivent très souvent : éviter de recréer la session à chaque fois).
     private func syncProxySession() {
         let ready = TorService.proxyReady
         guard ready != lastProxyReady else { return }
@@ -226,18 +233,31 @@ final class TorService {
     /// (Les sessions d'arrière-plan iOS ignorent le proxy : téléchargements hors ligne en direct.)
     static func apply(to config: URLSessionConfiguration, route: Route) {
         let m = Mode(rawValue: UserDefaults.standard.string(forKey: modeKey) ?? "") ?? .off
-        guard m == .on, proxyReady, let proxy = activeProxy else { return }
-        config.connectionProxyDictionary = proxy
+        guard m == .on, proxyReady else { return }
+        if #available(iOS 17.0, *), let cfgs = activeProxyConfigurations as? [ProxyConfiguration] {
+            config.proxyConfigurations = cfgs
+        }
+        if let proxy = activeProxy {
+            config.connectionProxyDictionary = proxy
+        }
     }
 
-    private static func socksProxyDictionary() -> [AnyHashable: Any] {
+    /// Construit le proxy SOCKS5 vers l'écoute réelle de tor.
+    private static func socksProxyDictionary(port: Int) -> [AnyHashable: Any] {
         // Valeurs des constantes CFNetwork (non exposées en Swift) :
         // kCFStreamPropertySOCKSProxyHost / Port / Version + kCFStreamSocketSOCKSVersion5
         [
             "kCFStreamPropertySOCKSProxyHost" as AnyHashable: "127.0.0.1",
-            "kCFStreamPropertySOCKSProxyPort" as AnyHashable: socksPort,
+            "kCFStreamPropertySOCKSProxyPort" as AnyHashable: port,
             "kCFStreamPropertySOCKSProxyVersion" as AnyHashable: "kCFStreamSocketSOCKSVersion5"
         ]
+    }
+
+    @available(iOS 17.0, *)
+    private static func socksProxyConfigurations(port: Int) -> [ProxyConfiguration]? {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { return nil }
+        let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
+        return [ProxyConfiguration(socksv5Proxy: endpoint)]
     }
 
     // MARK: Bannière de progression (jamais dans le leurre calculatrice)
@@ -278,7 +298,7 @@ final class TorService {
                 id: TorService.failBannerID,
                 style: .warning,
                 title: "Tor : échec de connexion",
-                message: "Diagnostic complet et relance dans Réglages › VPN externe › État de Tor.",
+                message: "Diagnostic complet (avec copie du rapport) dans Réglages › VPN externe › État de Tor.",
                 actions: [],
                 autoHide: 7
             )
@@ -297,6 +317,7 @@ final class TorService {
         mode = stored
         if stored == .off {
             TorService.activeProxy = nil
+            TorService.activeProxyConfigurations = nil
             TorService.proxyReady = false
             state = .off
             NotificationCenter.default.post(name: .torStateChanged, object: nil)
@@ -306,31 +327,37 @@ final class TorService {
     }
 
     func setMode(_ newMode: Mode) {
-        let previous = mode
         mode = newMode
         UserDefaults.standard.set(newMode.rawValue, forKey: TorService.modeKey)
         if newMode == .off {
             // Désactivation : on coupe le routage immédiatement mais on LAISSE le client Tor
             // tourner en arrière-plan (réactivation instantanée, et évite tout double démarrage).
             TorService.activeProxy = nil
+            TorService.activeProxyConfigurations = nil
             TorService.proxyReady = false
-            if previous != .off, case .ready = state {
-                // le client reste chaud : l'état reflète le routage
-                state = .idle
-            }
+            state = .off
             NotificationCenter.default.post(name: .torStateChanged, object: nil)
         } else {
-            if thread == nil {
-                startTor()
-            } else {
-                // Client déjà chaud : réactiver le routage tout de suite.
-                if case .ready = state {
-                    TorService.activeProxy = TorService.socksProxyDictionary()
-                    TorService.proxyReady = true
-                }
+            if thread != nil, thread?.isExecuting == true, circuitsWereEstablished,
+               let port = socksPort {
+                // Client déjà chaud (n'importe quelle instance vivante) : réactiver le routage.
+                TorService.activateProxy(port: port)
+                state = .ready
                 NotificationCenter.default.post(name: .torStateChanged, object: nil)
+            } else {
+                startTor()
             }
         }
+    }
+
+    private static func activateProxy(port: Int) {
+        activeProxy = socksProxyDictionary(port: port)
+        if #available(iOS 17.0, *) {
+            activeProxyConfigurations = socksProxyConfigurations(port: port)
+        } else {
+            activeProxyConfigurations = nil
+        }
+        proxyReady = true
     }
 
     /// Arrêt complet + redémarrage du client Tor (bouton « Relancer Tor »).
@@ -352,11 +379,28 @@ final class TorService {
     }
 
     private func startTor() {
-        guard thread == nil, !restartPending else { return }
+        guard !restartPending else { return }
+
+        // Un client Tor tourne déjà dans ce processus (application relancée dans
+        // LiveContainer, rebascule Off/On…) : on le RÉUTILISE au lieu d'en lancer un
+        // second — un second bind du port ferait mourir tor (exit) et donc l'app.
+        if let existing = thread, existing.isExecuting, let conf = configuration {
+            attachController(conf: conf)
+            return
+        }
+        if TorThread.activeThread != nil, let conf = configuration {
+            // Thread démarré par une instance précédente du même processus.
+            thread = TorThread.activeThread
+            attachController(conf: conf)
+            return
+        }
+
         TorService.proxyReady = false
         TorService.activeProxy = nil
+        TorService.activeProxyConfigurations = nil
         torLogTail = []
         lastShownPct = -1
+        socksPort = nil
         state = .idle
         NotificationCenter.default.post(name: .torStateChanged, object: nil)
 
@@ -366,13 +410,21 @@ final class TorService {
         conf.autoControlPort = true
         conf.clientOnly = true
         conf.avoidDiskWrites = true
-        // IMPORTANT : chemin SANS espace (« Library/TorData »). Un espace dans le chemin du
-        // journal rend la ligne Log de tor invalide → tor appelle exit() et tue le processus.
+        // IMPORTANT : chemin SANS espace. Un espace dans les chemins passés à tor rend
+        // sa configuration invalide → tor appelle exit() et tue le processus.
         conf.dataDirectory = TorService.dataDirectory()
+        conf.clientAuthDirectory = TorService.authDirectory()
         let logURL = TorService.dataDirectory().appendingPathComponent("tor.log")
         try? FileManager.default.removeItem(at: logURL)
-        conf.options["SocksPort"] = "127.0.0.1:\(TorService.socksPort)"
-        conf.options["Log"] = "notice file \(logURL.path)"
+        // SocksPort « auto » (comme OnionBrowser) : le système choisit un port libre.
+        // Un port FIXE ferait mourir tor si l'écoute existe déjà (relance dans le même
+        // processus LiveContainer) → crash. Le port réel est interrogé au contrôleur.
+        conf.options = [
+            "SocksPort": "auto",
+            "Log": "notice file \(logURL.path)",
+            "LogMessageDomains": "1",
+            "SafeLogging": "1"
+        ]
         configuration = conf
 
         let t = TorThread(configuration: conf)
@@ -399,7 +451,10 @@ final class TorService {
         thread = nil
         configuration = nil
         TorService.activeProxy = nil
+        TorService.activeProxyConfigurations = nil
         TorService.proxyReady = false
+        socksPort = nil
+        circuitsWereEstablished = false
         state = .off
         NotificationCenter.default.post(name: .torStateChanged, object: nil)
     }
@@ -418,6 +473,12 @@ final class TorService {
         return dir
     }
 
+    private static func authDirectory() -> URL {
+        let dir = dataDirectory().appendingPathComponent("ClientAuth", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: nil)
+        return dir
+    }
+
     // MARK: Contrôle Tor
 
     private func scheduleControlPortPoll() {
@@ -427,7 +488,7 @@ final class TorService {
             self.pollWork = nil
             guard self.mode != .off, !self.restartPending else { return }
             if let file = conf.controlPortFile, FileManager.default.fileExists(atPath: file.path) {
-                self.connectController(conf: conf)
+                self.attachController(conf: conf)
                 return
             }
             if self.pollCount >= 40 { // 20 s : si le port n'apparaît pas, tor est mort
@@ -448,17 +509,24 @@ final class TorService {
         notifyState()
     }
 
-    private func connectController(conf: TorConfiguration) {
+    private func attachController(conf: TorConfiguration) {
         guard controller == nil, let file = conf.controlPortFile else { return }
         let c = TorController(controlPortFile: file)
         controller = c
         do {
-            try c.connect()
+            try connectWithRetries(c)
         } catch {
             handleStartupFailure(reason: "port de contrôle (\(error.localizedDescription))")
             return
         }
-        guard let cookie = conf.cookie else {
+        // Le cookie peut prendre quelques centaines de ms après le fichier de contrôle.
+        var cookie: Data?
+        for _ in 0 ..< 3 {
+            cookie = conf.cookie
+            if cookie != nil { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        guard let cookie = cookie else {
             handleStartupFailure(reason: "cookie de contrôle illisible")
             return
         }
@@ -482,7 +550,7 @@ final class TorService {
             self.circuitObserver = c.addObserver(forCircuitEstablished: { [weak self] established in
                 guard let self = self else { return }
                 guard established else { return }
-                DispatchQueue.main.async { self.markReady() }
+                DispatchQueue.main.async { self.markReady(controller: c) }
             })
             DispatchQueue.main.async {
                 self.state = .bootstrapping(0)
@@ -491,20 +559,56 @@ final class TorService {
         }
     }
 
-    private func markReady() {
-        guard !TorService.proxyReady else { return }
-        TorService.activeProxy = TorService.socksProxyDictionary()
-        TorService.proxyReady = true
-        stopGuard()
-        state = .ready
-        notifyState()
+    /// Le fichier de contrôle apparaît AVANT que le listener ne soit prêt : comme
+    /// OnionBrowser, on réessaie la connexion 3 fois avant d'abandonner.
+    private func connectWithRetries(_ c: TorController) throws {
+        var lastError: Error?
+        for _ in 0 ..< 3 {
+            do {
+                try c.connect()
+                return
+            } catch {
+                lastError = error
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+        }
+        throw lastError ?? NSError(domain: "tor", code: -1)
     }
 
-    // MARK: Garde-fou anti-blocage (relance DisableNetwork si le bootstrap stagne)
+    private func markReady(controller c: TorController) {
+        guard !TorService.proxyReady else { return }
+        // Port SOCKS réel choisi par tor (« SocksPort auto ») :
+        c.getInfo(forKeys: ["net/listeners/socks"]) { [weak self] values in
+            guard let self = self else { return }
+            var port: Int?
+            if let listener = values.first {
+                let parts = listener.split(separator: ":")
+                if let last = parts.last { port = Int(last) }
+            }
+            if port == nil { port = TorService.fallbackSocksPort() }
+            guard let resolved = port else {
+                self.handleStartupFailure(reason: "écoute SOCKS introuvable")
+                return
+            }
+            self.socksPort = resolved
+            self.circuitsWereEstablished = true
+            TorService.activateProxy(port: resolved)
+            self.stopGuard()
+            self.state = .ready
+            self.notifyState()
+        }
+    }
+
+    private static func fallbackSocksPort() -> Int? {
+        nil
+    }
+
+    // MARK: Garde-fou anti-blocage (HUP si le bootstrap stagne, échec après 2 HUP)
 
     private func startGuard() {
         stopGuard()
         guardDeadline = DispatchTime.now() + 30
+        guardHups = 0
         let src = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         src.schedule(deadline: .now() + 3, repeating: 3)
         src.setEventHandler { [weak self] in
@@ -513,9 +617,17 @@ final class TorService {
                 DispatchQueue.main.async { self.stopGuard() }
                 return
             }
-            if DispatchTime.now() > self.guardDeadline, self.controller != nil, !self.restartPending {
+            guard DispatchTime.now() > self.guardDeadline else { return }
+            if self.controller != nil, !self.restartPending {
+                if self.guardHups >= 2 {
+                    DispatchQueue.main.async {
+                        self.handleStartupFailure(reason: "bootstrap bloqué (relances épuisées)")
+                    }
+                    return
+                }
                 self.controller?.setConfForKey("DisableNetwork", withValue: "1")
                 self.controller?.setConfForKey("DisableNetwork", withValue: "0")
+                self.guardHups += 1
                 self.guardDeadline = DispatchTime.now() + 30
             }
         }
@@ -541,7 +653,9 @@ final class TorService {
         var lines: [String] = []
         lines.append("Mode : \(mode.label)")
         lines.append("État : \(state.label)")
-        lines.append("Proxy SOCKS5 local : 127.0.0.1:\(TorService.socksPort) — \(TorService.proxyReady ? "actif" : "inactif")")
+        let portDesc = socksPort.map { "127.0.0.1:\($0) — \(TorService.proxyReady ? "actif" : "inactif")" } ?? "(non résolu)"
+        lines.append("Proxy SOCKS5 local : \(portDesc)")
+        lines.append("Client Tor : \(thread?.isExecuting == true ? "en vie" : "arrêté")")
         if case .failed = state {
             lines.append("Astuce : « Relancer Tor » ci-dessous après avoir vérifié la connexion internet.")
         }
