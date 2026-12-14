@@ -77,6 +77,11 @@ final class HLSCacheProxy {
     private init() {
         session = URLSession(configuration: Self.makeConfiguration())
 
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        cacheDir = base.appendingPathComponent("VideoPrebuffer_V40", isDirectory: true)
+        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+
         NotificationCenter.default.addObserver(
             forName: .torStateChanged,
             object: nil,
@@ -84,11 +89,6 @@ final class HLSCacheProxy {
         ) { [weak self] _ in
             self?.rebuildSession()
         }
-
-        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? URL(fileURLWithPath: NSTemporaryDirectory())
-        cacheDir = base.appendingPathComponent("VideoPrebuffer_V40", isDirectory: true)
-        try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
     }
 
     // MARK: - Public API
