@@ -18,6 +18,10 @@
 
 [**⬇️ Download the latest IPA / Télécharger la dernière IPA**](https://github.com/anonymousdev-1/calcul-ette/releases)
 
+[![Add source — Ajouter la source (SideStore / AltStore)](https://img.shields.io/badge/%2B%20Ajouter%20la%20source-SideStore%20%7C%20AltStore-8A2BE2?style=for-the-badge)](https://anonymousdev-1.github.io/source/add-source.html)
+
+<sub>➕ <b>Un tap pour tout installer / mettre à jour</b> : ouvrez la page depuis Safari <b>sur l'iPhone</b> — SideStore ou AltStore s'ouvre et ajoute la source (mises à jour automatiques). <b>EN</b> — one tap on your iPhone opens SideStore/AltStore and adds the source (automatic updates).</sub>
+
 [English](#-english) · [Français](#-français)
 
 > ⚠️ **18+ only.** calcul'ette is an **unofficial Pornhub client**. It is meant for adults only, where this content is legal. calcul'ette is not affiliated with, endorsed by or sponsored by Pornhub or Aylo; "Pornhub" is a trademark of its owner.
