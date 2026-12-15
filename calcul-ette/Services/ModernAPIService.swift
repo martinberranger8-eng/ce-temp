@@ -50,7 +50,7 @@ final class ModernAPIService {
 
     private var base: String { AccountSession.shared.activeBaseURL }
     private let fallbackBase = "https://www.pornhub.com"
-    private let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+    private let userAgent = AppIdentity.userAgent   // 4.6.1 : iOS réel
 
     private var femaleStarsCache: [ProfileResult]?
     private var maleStarNames: Set<String> = []

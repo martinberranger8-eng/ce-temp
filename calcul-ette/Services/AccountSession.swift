@@ -50,7 +50,7 @@ final class AccountSession {
     private let keychainCookiesService = "com.anonymousdev-1.calcul-ette.cookies.v34"
     private let keychainAccountName = "primary"
 
-    let userAgent = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1"
+    let userAgent = AppIdentity.userAgent   // 4.6.1 : UA = iOS réel de l'appareil (anti-bot)
 
     private let cookieLock = NSLock()
     private let subsLock = NSLock()
@@ -564,6 +564,28 @@ final class AccountSession {
             DispatchQueue.main.async { completion(.failure("Veuillez saisir votre adresse e-mail et votre mot de passe.")) }
             return
         }
+        runLoginAttempt(identifier: trimmedID, password: password) { outcome in
+            switch outcome {
+            case .success, .twoFactorRequired:
+                completion(outcome)
+            case .failure:
+                // 4.6.1 : UNE seule re-tentative avec une page et un jeton TOUT FRAIS —
+                // un jeton consommé/périmé (tentatives répétées, relogin silencieux)
+                // produit exactement la même réponse que de mauvais identifiants.
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 1.2) {
+                    self.runLoginAttempt(identifier: trimmedID, password: password, completion: completion)
+                }
+            }
+        }
+    }
+
+    /// Une tentative brute : page de connexion → jeton → POST /front/authenticate.
+    private func runLoginAttempt(identifier: String, password: String, completion: @escaping (LoginOutcome) -> Void) {
+        let trimmedID = identifier.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedID.isEmpty, !password.isEmpty else {
+            DispatchQueue.main.async { completion(.failure("Veuillez saisir votre adresse e-mail et votre mot de passe.")) }
+            return
+        }
 
         HTTPCookieStorage.shared.cookieAcceptPolicy = .always
         ensureAgeCookies()
@@ -634,21 +656,25 @@ final class AccountSession {
             authReq.timeoutInterval = 30
             authReq.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
             authReq.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
-            authReq.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+            // 4.6.1 : la signature XHR exacte du JavaScript du site (jQuery) — le serveur
+            // refuse plus volontiers les POST qui ne ressemblent pas à son propre client.
+            authReq.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+            authReq.setValue("application/json, text/javascript, */*; q=0.01", forHTTPHeaderField: "Accept")
             authReq.setValue(self.userAgent, forHTTPHeaderField: "User-Agent")
             authReq.setValue("fr-FR,fr;q=0.9,en;q=0.8", forHTTPHeaderField: "Accept-Language")
             authReq.setValue(origin, forHTTPHeaderField: "Origin")
             authReq.setValue(finalLoginURL.absoluteString, forHTTPHeaderField: "Referer")
             authReq.httpBody = payload.map { "\(self.formEncode($0.0))=\(self.formEncode($0.1))" }.joined(separator: "&").data(using: .utf8)
 
-            URLSession.shared.dataTask(with: authReq) { authData, _, authErr in
+            URLSession.shared.dataTask(with: authReq) { authData, authResp, authErr in
                 guard authErr == nil, let authData = authData else {
                     self.finishOutcome(.failure("La requête d'authentification a échoué."), completion)
                     return
                 }
 
                 guard let json = (try? JSONSerialization.jsonObject(with: authData)) as? [String: Any] else {
-                    self.finishOutcome(.failure("Réponse inattendue du serveur de connexion."), completion)
+                    let status = (authResp as? HTTPURLResponse)?.statusCode
+                    self.finishOutcome(.failure(status.map { "Réponse inattendue du serveur de connexion (HTTP \($0))." } ?? "Réponse inattendue du serveur de connexion."), completion)
                     return
                 }
 
@@ -720,7 +746,8 @@ final class AccountSession {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 30
         req.setValue("application/x-www-form-urlencoded; charset=UTF-8", forHTTPHeaderField: "Content-Type")
-        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("application/json, text/javascript, */*; q=0.01", forHTTPHeaderField: "Accept")
         req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         req.setValue(origin, forHTTPHeaderField: "Origin")
         req.setValue(challenge.referer, forHTTPHeaderField: "Referer")
@@ -837,17 +864,31 @@ final class AccountSession {
 
     // MARK: - Silent Auto-Relogin
 
+    private var silentReloginAttemptedThisSession = false
+    private static let silentReloginLastFailKey = "silentReloginLastFail_V461"
+
     func silentReloginIfPossible() async -> Bool {
         await reloginGate.run { [weak self] in
             guard let self = self,
                   let creds = self.loadCredentialsFromKeychain() else {
                 return false
             }
+            // 4.6.1 anti-tempête : au plus UNE tentative silencieuse par session d'app,
+            // et rien pendant 10 min après un échec — chaque POST « identifiants
+            // invalides » aggrave la réputation du compte/IP côté anti-bot.
+            guard !self.silentReloginAttemptedThisSession else { return false }
+            self.silentReloginAttemptedThisSession = true
+            if let lastFail = UserDefaults.standard.object(forKey: Self.silentReloginLastFailKey) as? Date,
+               Date().timeIntervalSince(lastFail) < 600 {
+                return false
+            }
             return await withCheckedContinuation { cont in
                 self.loginWithOutcome(identifier: creds.identifier, password: creds.password) { outcome in
                     if case .success = outcome {
+                        UserDefaults.standard.removeObject(forKey: AccountSession.silentReloginLastFailKey)
                         cont.resume(returning: true)
                     } else {
+                        UserDefaults.standard.set(Date(), forKey: AccountSession.silentReloginLastFailKey)
                         cont.resume(returning: false)
                     }
                 }

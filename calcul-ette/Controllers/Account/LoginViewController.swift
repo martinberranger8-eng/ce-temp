@@ -306,7 +306,15 @@ final class LoginViewController: UIViewController {
             promptTwoFactorCode(challenge: challenge, identifier: identifier, password: password)
 
         case .failure(let msg):
-            showError(msg.isEmpty ? "Échec de la connexion." : msg)
+            let base = msg.isEmpty ? "Échec de la connexion." : msg
+            if base.lowercased().contains("identifiant") {
+                // 4.6.1 : le serveur refuse parfois des identifiants CORRECTS (anti-bot,
+                // jeton périmé…) — orienter vers la connexion par le site, qui règle aussi
+                // les CAPTCHA que le formulaire natif ne peut pas résoudre.
+                showError(base + "\n\nVérifiez la casse (majuscules/minuscules). Si vos identifiants sont sûrs, touchez « Se connecter via le site (captcha) » ci-dessous : le site s'ouvre et l'app récupère votre session automatiquement.")
+            } else {
+                showError(base)
+            }
         }
     }
 

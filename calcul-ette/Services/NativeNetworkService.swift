@@ -8,6 +8,19 @@
 import Foundation
 import UIKit
 
+// 4.6.1 — User-Agent UNIQUE, aligné sur l'iOS RÉEL de l'appareil. Avant : des UA en dur
+// (« iPhone OS 16_0 », « 17_0 ») sur des appareils en iOS 15 — le décalage UA ↔ empreinte
+// TLS est un signal de bot classique, et le POST /front/authenticate répondait alors
+// « identifiants invalides ou inconnus » même avec des identifiants corrects (iPhone 7).
+enum AppIdentity {
+    static let userAgent: String = {
+        let raw = UIDevice.current.systemVersion            // ex. « 15.8.4 »
+        let os = raw.replacingOccurrences(of: ".", with: "_")
+        let major = raw.split(separator: ".").first ?? "15"
+        return "Mozilla/5.0 (iPhone; CPU iPhone OS \(os) like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(major).0 Mobile/15E148 Safari/604.1"
+    }()
+}
+
 enum NetworkError: Error, LocalizedError {
     case invalidURL
     case noData
@@ -34,7 +47,7 @@ final class NativeNetworkService {
     
     private init() {
         self.defaultHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.0 Mobile/15E148 Safari/604.1",
+            "User-Agent": AppIdentity.userAgent,
             "Accept": "application/json, text/html;q=0.9, */*;q=0.8"
         ]
     }

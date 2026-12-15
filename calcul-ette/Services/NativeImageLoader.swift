@@ -47,7 +47,7 @@ final class NativeImageLoader {
         configuration.urlCache = urlCache
         configuration.requestCachePolicy = .returnCacheDataElseLoad
         configuration.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "User-Agent": AppIdentity.userAgent,
             "Accept": Self.imageAcceptHeader,
             "Referer": "https://www.pornhub.com/"
         ]
@@ -81,7 +81,7 @@ final class NativeImageLoader {
         cfg.httpShouldSetCookies = false
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+            "User-Agent": AppIdentity.userAgent,
             "Accept": "image/jpeg,image/png,image/*;q=0.8,*/*;q=0.5",
             "Referer": "https://www.pornhub.com/"
         ]
