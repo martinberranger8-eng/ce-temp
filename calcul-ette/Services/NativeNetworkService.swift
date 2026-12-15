@@ -90,8 +90,13 @@ extension String {
 }
 // MARK: - Réseau Tor (4.5.3) — client Tor embarqué, REMPLACE le VPN : tout le trafic y passe
 // Patterns validés par OnionBrowser 3.5 (TorManager.swift) : SocksPort auto + écoute réelle
-// interrogée au contrôleur, réutilisation du client via TorThread.activeThread, retries de
-// connexion (le fichier de contrôle apparaît avant le listener), proxy NWEndpoint iOS 17+.
+// interrogée au contrôleur, réutilisation du client via TorThread.activeThread, proxy
+// NWEndpoint iOS 17+.
+// 4.5.7 — cause racine de TOUS les échecs « _GenericObjCError 0 » depuis 4.5.0 trouvée dans
+// TORController.m (v409.15.1) : les initialisateurs appellent [self connect:nil] LUI-MÊME
+// (lignes 58/73), donc un connect() explicite ensuite tombe sur « if (_channel) return NO; »
+// qui ne renseigne AUCUNE erreur → Foundation._GenericObjCError erreur 0. On n'appelle plus
+// JAMAIS connect() : chaque essai crée un contrôleur NEUF et isConnected fait foi.
 
 extension Notification.Name {
     static let torStateChanged = Notification.Name("torStateChanged_V45")
@@ -174,8 +179,7 @@ final class TorService {
     private var configuration: TorConfiguration?
     private var progressObserver: Any?
     private var circuitObserver: Any?
-    private var pollWork: DispatchWorkItem?
-    private var pollCount = 0
+    private var attachInFlight = false
     private var guardTimer: DispatchSourceTimer?
     private var guardDeadline = DispatchTime.now()
     private var guardHups = 0
@@ -386,23 +390,13 @@ final class TorService {
         // LiveContainer, rebascule Off/On…) : on le RÉUTILISE au lieu d'en lancer un
         // second — un second bind du port ferait mourir tor (exit) et donc l'app.
         if let existing = thread, existing.isExecuting {
-            if let endpoint = TorService.readControlEndpoint(from: configuration?.controlPortFile) {
-                attachController(endpoint: endpoint)
-            } else {
-                pollCount = 0
-                scheduleControlPortPoll()
-            }
+            attachController()
             return
         }
-        if TorThread.active != nil {
+        if let active = TorThread.active, active.isExecuting {
             // Thread démarré par une instance précédente du même processus.
-            thread = TorThread.active
-            if let endpoint = TorService.readControlEndpoint(from: configuration?.controlPortFile) {
-                attachController(endpoint: endpoint)
-            } else {
-                pollCount = 0
-                scheduleControlPortPoll()
-            }
+            thread = active
+            attachController()
             return
         }
 
@@ -442,15 +436,13 @@ final class TorService {
         thread = t
         t.start()
 
-        pollCount = 0
-        scheduleControlPortPoll()
+        attachController()
         startGuard()
     }
 
     private func stopTor() {
         stopGuard()
-        pollWork?.cancel()
-        pollWork = nil
+        attachInFlight = false
         if let obs = progressObserver { controller?.removeObserver(obs) }
         if let obs = circuitObserver { controller?.removeObserver(obs) }
         progressObserver = nil
@@ -492,36 +484,137 @@ final class TorService {
 
     // MARK: Contrôle Tor
 
-    private func scheduleControlPortPoll() {
-        pollWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            guard let self = self, let conf = self.configuration else { return }
-            self.pollWork = nil
-            guard self.mode != .off, !self.restartPending else { return }
-            if let endpoint = TorService.readControlEndpoint(from: conf.controlPortFile) {
-                self.attachController(endpoint: endpoint)
-                return
+    /// Connexion au port de contrôle — TOUJOURS en arrière-plan (jamais de sleep sur le main).
+    ///
+    /// ⚠️ LE POD CONNECTE LUI-MÊME DÈS L'INIT : TORController.m (v409.15.1, lignes 58/73)
+    /// appelle `[self connect:nil]` dans initWithSocketURL: et initWithSocketHost:port:
+    /// (donc aussi initWithControlPortFile:). Un appel explicite à connect() ensuite tombe
+    /// sur « if (_channel) return NO; » qui ne renseigne AUCUNE erreur → en Swift :
+    /// Foundation._GenericObjCError erreur 0. C'était LA cause de tous les échecs
+    /// 4.5.0→4.5.6 (le journal montrait bien « New control connection opened » : c'était la
+    /// connexion de l'INIT, et notre connectWithRetries retentait 3 fois sur ce contrôleur
+    /// déjà connecté). → On ne fait plus JAMAIS appel à connect() : chaque essai crée un
+    /// contrôleur NEUF (son init tente la connexion) et isConnected fait foi.
+    private func attachController() {
+        guard !attachInFlight else { return }
+        attachInFlight = true
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let self = self else { return }
+            // L'endpoint est RE-LU à chaque essai : le port du journal (courent — tor.log
+            // est recréé à chaque démarrage) prime sur le fichier (qui peut être périmé
+            // d'une exécution précédente) ; un port périmé ne coûte donc que 0,5 s.
+            var connected: TorController?
+            for _ in 0 ..< 60 { // 30 s : le listener apparaît en < 1 s, marge large
+                guard self.mode != .off, !self.restartPending else {
+                    self.finishAttach()
+                    return
+                }
+                if let endpoint = TorService.readControlEndpoint(from: self.configuration?.controlPortFile) {
+                    let c: TorController
+                    switch endpoint {
+                    case .tcp(let host, let port):
+                        c = TorController(socketHost: host, port: port)
+                    case .unixSocket(let url):
+                        c = TorController(socketURL: url)
+                    }
+                    if c.isConnected { // la connexion TCP a été faite par l'init du pod
+                        connected = c
+                        break
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.5)
             }
-            if self.pollCount >= 40 { // 20 s : si le port n'apparaît pas, tor est mort
-                let raw = conf.controlPortFile
+            guard let c = connected else {
+                let raw = self.configuration?.controlPortFile
                     .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                     .map { String($0.prefix(80)) } ?? "(absent)"
-                self.handleStartupFailure(reason: "port de contrôle toujours absent/invalide après 20 s (fichier: \(raw))")
+                DispatchQueue.main.async {
+                    self.handleStartupFailure(reason: "connexion au port de contrôle impossible après 30 s (fichier: \(raw))")
+                }
                 return
             }
-            self.pollCount += 1
-            self.scheduleControlPortPoll()
+            DispatchQueue.main.async { self.controller = c }
+
+            // Le cookie peut apparaître BIEN après le listener (appareil lent, premier
+            // lancement) : jusqu'à 10 s d'essais. TORConfiguration.cookie relit le fichier
+            // control_auth_cookie à chaque appel ; lecture directe du même chemin en filet.
+            var cookie: Data?
+            var cookieBytes = 0
+            let cookieFileURL = TorService.dataDirectory().appendingPathComponent("control_auth_cookie")
+            for _ in 0 ..< 20 {
+                guard self.mode != .off, !self.restartPending else {
+                    self.finishAttach()
+                    return
+                }
+                cookie = self.configuration?.cookie
+                if cookie == nil || cookie!.isEmpty {
+                    cookie = try? Data(contentsOf: cookieFileURL)
+                }
+                if let ck = cookie, !ck.isEmpty {
+                    cookieBytes = ck.count
+                    break
+                }
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+            guard let cookie = cookie, !cookie.isEmpty else {
+                DispatchQueue.main.async {
+                    self.handleStartupFailure(reason: "cookie de contrôle illisible après 10 s (fichier control_auth_cookie absent du dossier Tor)")
+                }
+                return
+            }
+            c.authenticate(with: cookie) { [weak self] success, _ in
+                guard let self = self else { return }
+                guard success else {
+                    DispatchQueue.main.async {
+                        self.handleStartupFailure(reason: "authentification au port de contrôle refusée (cookie lu : \(cookieBytes) octets)")
+                    }
+                    return
+                }
+                self.progressObserver = c.addObserver(forStatusEvents: { [weak self] type, _, action, args in
+                    guard let self = self else { return false }
+                    if type == "STATUS_CLIENT", action == "BOOTSTRAP", !self.state.isHealthy {
+                        let pct = Int(args?["PROGRESS"] ?? "") ?? 0
+                        self.state = .bootstrapping(pct)
+                        DispatchQueue.main.async { self.notifyState() }
+                    }
+                    return true
+                })
+                self.circuitObserver = c.addObserver(forCircuitEstablished: { [weak self] established in
+                    guard let self = self else { return }
+                    guard established else { return }
+                    DispatchQueue.main.async { self.markReady(controller: c) }
+                })
+                DispatchQueue.main.async {
+                    self.finishAttach()
+                    self.state = .bootstrapping(0)
+                    self.notifyState()
+                    self.startGuard()
+                }
+            }
         }
-        pollWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
     }
 
-    /// Lecture et VALIDATION du point de contrôle. Le fichier écrit par tor contient
-    /// « PORT=127.0.0.1:57070 » (ou « UNIX_PORT=/chemin »). L'init du framework parse sans
-    /// vérifier : fichier encore vide → contrôleur sans hôte/port → connect() renvoie NO
-    /// SANS NSError → « Foundation._GenericObjCError 0 ». On valide ici.
-    /// Filet : le port TCP réel est aussi lisible dans le journal (« Control listener listening on port X »).
+    private func finishAttach() {
+        attachInFlight = false
+    }
+
+    /// Lecture et VALIDATION du point de contrôle (le framework parse sans valider : un
+    /// fichier vide produisait un contrôleur sans hôte/port).
+    /// 1) LE JOURNAL D'ABORD : « Control listener listening on port X » — garanti de la
+    ///    session COURANTE puisque tor.log est supprimé avant chaque démarrage.
+    /// 2) Le fichier écrit par tor ensuite : « PORT=127.0.0.1:57070 » / « UNIX_PORT=/chemin »,
+    ///    validé (port UInt16 > 0) — il peut être périmé d'une exécution précédente.
     static func readControlEndpoint(from file: URL?) -> ControlEndpoint? {
+        // 1) Journal : port réel de la session courante.
+        for line in readLogTail(maxLines: 200).reversed() {
+            if let range = line.range(of: "Control listener listening on port ") {
+                let digits = line[range.upperBound...].prefix { $0.isNumber }
+                if let port = UInt16(digits), port > 0 {
+                    return .tcp("127.0.0.1", port)
+                }
+            }
+        }
+        // 2) Fichier de contrôle, validé.
         if let file = file, let content = try? String(contentsOf: file, encoding: .utf8) {
             let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
@@ -541,15 +634,6 @@ final class TorService {
                 }
             }
         }
-        // Filet : le journal de tor annonce le port réel.
-        for line in readLogTail(maxLines: 200).reversed() {
-            if let range = line.range(of: "Control listener listening on port ") {
-                let digits = line[range.upperBound...].prefix { $0.isNumber }
-                if let port = UInt16(digits), port > 0 {
-                    return .tcp("127.0.0.1", port)
-                }
-            }
-        }
         return nil
     }
 
@@ -559,6 +643,19 @@ final class TorService {
     }
 
     private func handleStartupFailure(reason: String) {
+        // Tout arrêter NET : avant 4.5.7, le garde-fou continuait de tourner après l'échec
+        // et ré-affichait le bandeau toutes les 30 s (« bandeaux sans arrêt »), et le
+        // contrôleur restait retenu — toute nouvelle tentative était un no-op silencieux
+        // (d'où « obligé de relancer l'app »).
+        stopGuard()
+        attachInFlight = false
+        if let c = controller {
+            if let obs = progressObserver { c.removeObserver(obs) }
+            if let obs = circuitObserver { c.removeObserver(obs) }
+        }
+        progressObserver = nil
+        circuitObserver = nil
+        controller = nil
         torLogTail = TorService.readLogTail()
         // Garder la RAISON de l'échec (l'étape exacte) : la dernière ligne du journal
         // n'est pas forcément la cause (souvent un simple « control connection opened »).
@@ -566,87 +663,10 @@ final class TorService {
         notifyState()
     }
 
-    private func attachController(endpoint: ControlEndpoint) {
-        guard controller == nil else { return }
-        let c: TorController
-        switch endpoint {
-        case .tcp(let host, let port):
-            c = TorController(socketHost: host, port: port)
-        case .unixSocket(let url):
-            c = TorController(socketURL: url)
-        }
-        controller = c
-        do {
-            try connectWithRetries(c)
-        } catch {
-            handleStartupFailure(reason: "port de contrôle (\(error.localizedDescription))")
-            return
-        }
-        // Le cookie peut apparaître BIEN après le fichier de contrôle (appareil lent,
-        // premier lancement) : jusqu'à 10 s d'essais, avec lecture directe du fichier
-        // control_auth_cookie en filet (OnionBrowser lit le fichier lui-même).
-        var cookie: Data?
-        var cookieBytes = 0
-        let cookieFileURL = TorService.dataDirectory().appendingPathComponent("control_auth_cookie")
-        for _ in 0 ..< 20 {
-            cookie = configuration?.cookie
-            if cookie == nil || cookie!.isEmpty {
-                cookie = try? Data(contentsOf: cookieFileURL)
-            }
-            if let ck = cookie, !ck.isEmpty {
-                cookieBytes = ck.count
-                break
-            }
-            Thread.sleep(forTimeInterval: 0.5)
-        }
-        guard let cookie = cookie, !cookie.isEmpty else {
-            handleStartupFailure(reason: "cookie de contrôle illisible après 10 s (fichier control_auth_cookie absent du dossier Tor)")
-            return
-        }
-        c.authenticate(with: cookie) { [weak self] success, _ in
-            guard let self = self else { return }
-            guard success else {
-                DispatchQueue.main.async {
-                    self.handleStartupFailure(reason: "authentification au port de contrôle refusée (cookie lu : \(cookieBytes) octets)")
-                }
-                return
-            }
-            self.progressObserver = c.addObserver(forStatusEvents: { [weak self] type, _, action, args in
-                guard let self = self else { return false }
-                if type == "STATUS_CLIENT", action == "BOOTSTRAP", !self.state.isHealthy {
-                    let pct = Int(args?["PROGRESS"] ?? "") ?? 0
-                    self.state = .bootstrapping(pct)
-                    DispatchQueue.main.async { self.notifyState() }
-                }
-                return true
-            })
-            self.circuitObserver = c.addObserver(forCircuitEstablished: { [weak self] established in
-                guard let self = self else { return }
-                guard established else { return }
-                DispatchQueue.main.async { self.markReady(controller: c) }
-            })
-            DispatchQueue.main.async {
-                self.state = .bootstrapping(0)
-                self.notifyState()
-            }
-        }
-    }
-
-    /// Le fichier de contrôle apparaît AVANT que le listener ne soit prêt : comme
-    /// OnionBrowser, on réessaie la connexion 3 fois avant d'abandonner.
-    private func connectWithRetries(_ c: TorController) throws {
-        var lastError: Error?
-        for _ in 0 ..< 3 {
-            do {
-                try c.connect()
-                return
-            } catch {
-                lastError = error
-                Thread.sleep(forTimeInterval: 0.25)
-            }
-        }
-        throw lastError ?? NSError(domain: "tor", code: -1)
-    }
+    // (4.5.7) L'ancien attachController(endpoint:) + connectWithRetries sont supprimés :
+    // ils rappelaient connect() sur un contrôleur que l'INIT du pod avait déjà connecté
+    // (« if (_channel) return NO; » sans NSError → _GenericObjCError 0 ×3). Voir
+    // attachController() ci-dessus : plus aucun appel à connect() nulle part.
 
     private func markReady(controller c: TorController) {
         guard !TorService.proxyReady else { return }
@@ -700,17 +720,27 @@ final class TorService {
                 return
             }
             guard DispatchTime.now() > self.guardDeadline else { return }
-            if self.controller != nil, !self.restartPending {
-                if self.guardHups >= 4 {
-                    DispatchQueue.main.async {
-                        self.handleStartupFailure(reason: "bootstrap bloqué (aucun progrès après 4 relances internes, ~2,5 min)")
+            switch self.state {
+            case .bootstrapping:
+                // Bootstrap en cours : relance interne (HUP) si rien ne progresse.
+                if self.controller != nil, !self.restartPending {
+                    if self.guardHups >= 4 {
+                        DispatchQueue.main.async {
+                            self.handleStartupFailure(reason: "bootstrap bloqué (aucun progrès après 4 relances internes, ~2,5 min)")
+                        }
+                        return
                     }
-                    return
+                    self.controller?.setConfForKey("DisableNetwork", withValue: "1")
+                    self.controller?.setConfForKey("DisableNetwork", withValue: "0")
+                    self.guardHups += 1
+                    self.guardDeadline = DispatchTime.now() + 30
                 }
-                self.controller?.setConfForKey("DisableNetwork", withValue: "1")
-                self.controller?.setConfForKey("DisableNetwork", withValue: "0")
-                self.guardHups += 1
-                self.guardDeadline = DispatchTime.now() + 30
+            case .failed:
+                // Échec acté : le garde-fou se coupe — avant 4.5.7 il tournait encore
+                // après l'échec et ré-affichait le bandeau toutes les 30 s.
+                DispatchQueue.main.async { self.stopGuard() }
+            default:
+                break // .idle (attach en cours, borné et auto-signalé) / .off
             }
         }
         guardTimer = src
