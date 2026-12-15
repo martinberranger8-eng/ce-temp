@@ -488,12 +488,14 @@ final class TorService {
             guard let self = self, let conf = self.configuration else { return }
             self.pollWork = nil
             guard self.mode != .off, !self.restartPending else { return }
-            if let file = conf.controlPortFile, FileManager.default.fileExists(atPath: file.path) {
-                self.attachController(conf: conf)
+            if let endpoint = TorService.readControlEndpoint(from: conf.controlPortFile) {
+                self.attachController(endpoint: endpoint)
                 return
             }
             if self.pollCount >= 40 { // 20 s : si le port n'apparaît pas, tor est mort
-                self.handleStartupFailure(reason: "le client Tor n'a pas démarré")
+                let raw = (try? String(contentsOf: conf.controlPortFile, encoding: .utf8))
+                    .map { String($0.prefix(80)) } ?? "(absent)"
+                self.handleStartupFailure(reason: "port de contrôle toujours absent/invalide après 20 s (fichier: \(raw))")
                 return
             }
             self.pollCount += 1
@@ -501,6 +503,48 @@ final class TorService {
         }
         pollWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+    }
+
+    /// Lecture et VALIDATION du point de contrôle. Le fichier écrit par tor contient
+    /// « PORT=127.0.0.1:57070 » (ou « UNIX_PORT=/chemin »). L'init du framework parse sans
+    /// vérifier : fichier encore vide → contrôleur sans hôte/port → connect() renvoie NO
+    /// SANS NSError → « Foundation._GenericObjCError 0 ». On valide ici.
+    /// Filet : le port TCP réel est aussi lisible dans le journal (« Control listener listening on port X »).
+    static func readControlEndpoint(from file: URL?) -> ControlEndpoint? {
+        if let file = file, let content = try? String(contentsOf: file, encoding: .utf8) {
+            let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                if let unixRange = trimmed.range(of: "UNIX_PORT=") {
+                    let path = String(trimmed[unixRange.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !path.isEmpty {
+                        return .unixSocket(URL(fileURLWithPath: path))
+                    }
+                }
+                if let portRange = trimmed.range(of: "PORT=") {
+                    let addr = trimmed[portRange.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+                    let parts = addr.split(separator: ":")
+                    if let last = parts.last, let port = UInt16(last), port > 0 {
+                        let host = String(parts.first ?? "127.0.0.1")
+                        return .tcp(host.isEmpty ? "127.0.0.1" : host, port)
+                    }
+                }
+            }
+        }
+        // Filet : le journal de tor annonce le port réel.
+        for line in readLogTail(maxLines: 200).reversed() {
+            if let range = line.range(of: "Control listener listening on port ") {
+                let digits = line[range.upperBound...].prefix { $0.isNumber }
+                if let port = UInt16(digits), port > 0 {
+                    return .tcp("127.0.0.1", port)
+                }
+            }
+        }
+        return nil
+    }
+
+    enum ControlEndpoint {
+        case tcp(String, UInt16)
+        case unixSocket(URL)
     }
 
     private func handleStartupFailure(reason: String) {
@@ -511,9 +555,15 @@ final class TorService {
         notifyState()
     }
 
-    private func attachController(conf: TorConfiguration) {
-        guard controller == nil, let file = conf.controlPortFile else { return }
-        let c = TorController(controlPortFile: file)
+    private func attachController(endpoint: ControlEndpoint) {
+        guard controller == nil else { return }
+        let c: TorController
+        switch endpoint {
+        case .tcp(let host, let port):
+            c = TorController(socketHost: host, port: port)
+        case .unixSocket(let url):
+            c = TorController(socketURL: url)
+        }
         controller = c
         do {
             try connectWithRetries(c)
