@@ -385,14 +385,24 @@ final class TorService {
         // Un client Tor tourne déjà dans ce processus (application relancée dans
         // LiveContainer, rebascule Off/On…) : on le RÉUTILISE au lieu d'en lancer un
         // second — un second bind du port ferait mourir tor (exit) et donc l'app.
-        if let existing = thread, existing.isExecuting, let conf = configuration {
-            attachController(conf: conf)
+        if let existing = thread, existing.isExecuting {
+            if let endpoint = TorService.readControlEndpoint(from: configuration?.controlPortFile) {
+                attachController(endpoint: endpoint)
+            } else {
+                pollCount = 0
+                scheduleControlPortPoll()
+            }
             return
         }
-        if TorThread.active != nil, let conf = configuration {
+        if TorThread.active != nil {
             // Thread démarré par une instance précédente du même processus.
             thread = TorThread.active
-            attachController(conf: conf)
+            if let endpoint = TorService.readControlEndpoint(from: configuration?.controlPortFile) {
+                attachController(endpoint: endpoint)
+            } else {
+                pollCount = 0
+                scheduleControlPortPoll()
+            }
             return
         }
 
@@ -493,7 +503,8 @@ final class TorService {
                 return
             }
             if self.pollCount >= 40 { // 20 s : si le port n'apparaît pas, tor est mort
-                let raw = (try? String(contentsOf: conf.controlPortFile, encoding: .utf8))
+                let raw = conf.controlPortFile
+                    .flatMap { try? String(contentsOf: $0, encoding: .utf8) }
                     .map { String($0.prefix(80)) } ?? "(absent)"
                 self.handleStartupFailure(reason: "port de contrôle toujours absent/invalide après 20 s (fichier: \(raw))")
                 return
@@ -576,11 +587,11 @@ final class TorService {
         // control_auth_cookie en filet (OnionBrowser lit le fichier lui-même).
         var cookie: Data?
         var cookieBytes = 0
+        let cookieFileURL = TorService.dataDirectory().appendingPathComponent("control_auth_cookie")
         for _ in 0 ..< 20 {
-            cookie = conf.cookie
+            cookie = configuration?.cookie
             if cookie == nil || cookie!.isEmpty {
-                let cookieURL = TorService.dataDirectory().appendingPathComponent("control_auth_cookie")
-                cookie = try? Data(contentsOf: cookieURL)
+                cookie = try? Data(contentsOf: cookieFileURL)
             }
             if let ck = cookie, !ck.isEmpty {
                 cookieBytes = ck.count
