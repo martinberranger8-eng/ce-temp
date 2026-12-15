@@ -31,14 +31,6 @@ final class NativeImageLoader {
         session = URLSession(configuration: Self.makeConfiguration(urlCache: cacheInstance))
 
         NotificationCenter.default.addObserver(
-            forName: .torStateChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.rebuildSession()
-        }
-
-        NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
             queue: .main
@@ -59,15 +51,9 @@ final class NativeImageLoader {
             "Accept": Self.imageAcceptHeader,
             "Referer": "https://www.pornhub.com/"
         ]
-        TorService.apply(to: configuration, route: .image)
         return configuration
     }
 
-    private func rebuildSession() {
-        let old = session
-        session = URLSession(configuration: Self.makeConfiguration(urlCache: urlCache))
-        old.finishTasksAndInvalidate()
-    }
 
     /// iOS 15 et moins ne décodent PAS l'AVIF (décodeur ImageIO disponible à partir d'iOS 16).
     /// Sur les vieux iPhone (ex. iPhone 7 sous iOS 15), ne JAMAIS l'annoncer au CDN, sinon le

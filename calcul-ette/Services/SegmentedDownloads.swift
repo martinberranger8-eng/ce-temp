@@ -252,7 +252,6 @@ final class SegmentedTransfer: OfflineTransferHandle {
         cfg.timeoutIntervalForResource = 12
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpShouldSetCookies = false
-        TorService.apply(to: cfg, route: .download)
         return URLSession(configuration: cfg)
     }
 

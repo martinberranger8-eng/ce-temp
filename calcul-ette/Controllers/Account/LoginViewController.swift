@@ -119,6 +119,20 @@ final class LoginViewController: UIViewController {
         return b
     }()
 
+    // 4.6.0 : le site demande parfois un CAPTCHA (reconnaissance d'images) que le
+    // formulaire natif ne peut pas résoudre — on ouvre le site dans une WebView et
+    // l'app récupère la session via les cookies.
+    private let webLoginButton: UIButton = {
+        var cfg = UIButton.Configuration.borderless()
+        cfg.title = "Se connecter via le site (captcha)"
+        cfg.image = UIImage(systemName: "safari")
+        cfg.imagePadding = 8
+        cfg.baseForegroundColor = .systemBlue
+        let b = UIButton(configuration: cfg)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        return b
+    }()
+
     private let cancelButton: UIButton = {
         let b = UIButton(type: .system)
         b.translatesAutoresizingMaskIntoConstraints = false
@@ -179,6 +193,7 @@ final class LoginViewController: UIViewController {
         contentView.addSubview(passwordField)
         contentView.addSubview(errorLabel)
         contentView.addSubview(loginButton)
+        contentView.addSubview(webLoginButton)
         contentView.addSubview(cancelButton)
 
         NSLayoutConstraint.activate([
@@ -225,12 +240,17 @@ final class LoginViewController: UIViewController {
             loginButton.trailingAnchor.constraint(equalTo: identifierField.trailingAnchor),
             loginButton.heightAnchor.constraint(equalToConstant: 52),
 
-            cancelButton.topAnchor.constraint(equalTo: loginButton.bottomAnchor, constant: 18),
+            webLoginButton.topAnchor.constraint(equalTo: loginButton.bottomAnchor, constant: 14),
+            webLoginButton.leadingAnchor.constraint(equalTo: identifierField.leadingAnchor),
+            webLoginButton.trailingAnchor.constraint(equalTo: identifierField.trailingAnchor),
+
+            cancelButton.topAnchor.constraint(equalTo: webLoginButton.bottomAnchor, constant: 14),
             cancelButton.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             cancelButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -40)
         ])
 
         loginButton.addTarget(self, action: #selector(onLoginTap), for: .touchUpInside)
+        webLoginButton.addTarget(self, action: #selector(onWebLoginTap), for: .touchUpInside)
         cancelButton.addTarget(self, action: #selector(onCancelTap), for: .touchUpInside)
 
         identifierField.delegate = self
@@ -325,6 +345,14 @@ final class LoginViewController: UIViewController {
         delegate?.loginDidCancel()
     }
 
+    // 4.6.0 : connexion sur le site (le CAPTCHA se résout à la main dans la WebView).
+    @objc private func onWebLoginTap() {
+        ThemeManager.shared.haptic()
+        let web = WebLoginViewController()
+        web.delegate = self
+        present(web, animated: true)
+    }
+
     private func setLoading(_ loading: Bool) {
         var cfg = loginButton.configuration
         cfg?.showsActivityIndicator = loading
@@ -350,5 +378,18 @@ extension LoginViewController: UITextFieldDelegate {
             onLoginTap()
         }
         return true
+    }
+}
+
+extension LoginViewController: WebLoginViewControllerDelegate {
+    func webLoginDidSucceed() {
+        ThemeManager.shared.haptic(.medium)
+        errorLabel.text = nil
+        errorLabel.isHidden = true
+        delegate?.loginDidSucceed()
+    }
+
+    func webLoginDidCancel() {
+        // Rien : l'utilisateur continue la saisie manuelle s'il veut.
     }
 }

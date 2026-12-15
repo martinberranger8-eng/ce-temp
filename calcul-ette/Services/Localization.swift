@@ -542,21 +542,10 @@ final class TitleTranslator {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 8
         c.httpMaximumConnectionsPerHost = 4
-        TorService.apply(to: c, route: .api)
         return URLSession(configuration: c)
     }
 
-    private func rebuildSession() {
-        let old = session
-        session = TitleTranslator.makeSession()
-        old.finishTasksAndInvalidate()
-    }
-
-    private init() {
-        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.rebuildSession()
-        }
-    }
+    private init() {}
 
     /// Affiche le titre (traduit si disponible), puis le remplace par la traduction dès qu'elle arrive.
     func apply(_ original: String, to label: UILabel) {

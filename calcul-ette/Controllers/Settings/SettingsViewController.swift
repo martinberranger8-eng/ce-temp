@@ -29,6 +29,7 @@ final class SettingsViewController_V37: UIViewController {
         case offline
         case camera
         case vpn
+        case update
         case appearance
         case account
         case storage
@@ -65,7 +66,6 @@ final class SettingsViewController_V37: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "Paramètres"
-        NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .torStateChanged, object: nil)
         view.backgroundColor = .systemGroupedBackground
         navigationItem.largeTitleDisplayMode = .always
 
@@ -86,6 +86,7 @@ final class SettingsViewController_V37: UIViewController {
         ])
 
         NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .didUpdateAppSettings, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .didUpdateDownloadedIPA, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .didUpdateAccountSession, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(reloadRows), name: .didUpdateVPNStatus, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(onOfflineChanged(_:)), name: .didUpdateOfflineDownloads, object: nil)
@@ -126,42 +127,50 @@ final class SettingsViewController_V37: UIViewController {
         reloadRows()
     }
 
-    private func presentTorModePicker() {
+    // MARK: - Mise à jour de l'app (4.6.0)
+
+    private func runUpdateCheck() {
         ThemeManager.shared.haptic()
-        let sheet = UIAlertController(title: "Réseau Tor",
-                                      message: "Quand Tor est activé, TOUT le trafic de l'app passe par le réseau Tor : il remplace le VPN. Les téléchargements hors ligne restent en direct (limite iOS des sessions d'arrière-plan).",
-                                      preferredStyle: .actionSheet)
-        for m in TorService.Mode.allCases {
-            let mark = m == TorService.shared.mode ? " ✓" : ""
-            sheet.addAction(UIAlertAction(title: "\(m.label)\(mark)", style: .default) { _ in
-                TorService.shared.setMode(m)
-            })
+        TopBannerCenter.shared.show(id: "update-checking", style: .info,
+                                    title: "Vérification des mises à jour…",
+                                    message: nil, actions: [], autoHide: 3)
+        UpdateService.shared.checkForUpdates { [weak self] result in
+            guard let self = self else { return }
+            self.reloadRows()
+            switch result {
+            case .updateAvailable(let info):
+                ThemeManager.shared.notificationHaptic(.success)
+                self.showBanner("Nouvelle version disponible : \(info.version) (\(info.buildVersion))")
+                UpdateService.shared.presentUpdatePrompt(info: info)
+            case .upToDate(let info):
+                self.showBanner("Vous êtes à jour ✓ (dernière version : \(info.version))")
+            case .failure(let msg):
+                self.showBanner("Vérification impossible : \(msg)")
+            }
         }
-        sheet.addAction(UIAlertAction(title: "Annuler", style: .cancel))
-        anchorSheet(sheet)
-        present(sheet, animated: true)
     }
 
-    private func presentTorStatusAlert() {
+    private func startIPADownload() {
         ThemeManager.shared.haptic()
-        let report = TorService.shared.diagnosticText
-        let alert = UIAlertController(title: "État de Tor",
-                                      message: report,
-                                      preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "Copier le rapport", style: .default) { _ in
-            UIPasteboard.general.string = report
-            TopBannerCenter.shared.show(id: "tor-report-copied", style: .success,
-                                        title: "Rapport copié ✓",
-                                        message: "Le rapport complet de Tor est dans le presse-papiers.",
-                                        actions: [], autoHide: 2.5)
+        UpdateService.shared.downloadLatestIPA()
+    }
+
+    private func shareDownloadedIPA() {
+        ThemeManager.shared.haptic()
+        UpdateService.shared.presentShareSheet()
+    }
+
+    private func confirmKillForSourcesUpdate() {
+        let host = UpdateService.hostKind.label
+        let alert = UIAlertController(
+            title: "Tuer l'app ?",
+            message: "calcul'ette va se fermer complètement. Rouvrez-la ensuite depuis \(host) et installez la nouvelle IPA téléchargée depuis la page de Sources de \(host).",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Tuer l'app", style: .destructive) { _ in
+            UpdateService.shared.killAppForSourcesUpdate()
         })
-        alert.addAction(UIAlertAction(title: "Relancer Tor", style: .default) { _ in
-            TorService.shared.restartTor()
-        })
-        alert.addAction(UIAlertAction(title: "Nouvelle identité", style: .default) { _ in
-            TorService.shared.newIdentity()
-        })
-        alert.addAction(UIAlertAction(title: "Fermer", style: .cancel))
         anchorSheet(alert)
         present(alert, animated: true)
     }
@@ -783,7 +792,7 @@ final class SettingsViewController_V37: UIViewController {
         built.append(SectionModel(
             id: .vpn,
             header: "VPN externe",
-            footer: "calcul'ette vérifie qu'un VPN externe est actif (Mullvad, NordVPN, Proton VPN, Surfshark, ExpressVPN, CyberGhost, PIA, IVPN, Windscribe, WireGuard, OpenVPN…). La vérification se fait en arrière-plan dès l'ouverture, avant même le déverrouillage ; l'alerte s'affiche juste après le déverrouillage. Aucun message si le VPN est connecté. Tor embarqué : quand « Activé » est choisi, TOUT le trafic de l'app passe par le réseau Tor (il remplace le VPN) — aucun profil VPN ni réglage système. Touchez « État de Tor » pour le diagnostic complet et « Relancer Tor » en cas d'échec. Les téléchargements hors ligne restent en direct (limite iOS).",
+            footer: "calcul'ette vérifie qu'un VPN externe est actif (Mullvad, NordVPN, Proton VPN, Surfshark, ExpressVPN, CyberGhost, PIA, IVPN, Windscribe, WireGuard, OpenVPN…). La vérification se fait en arrière-plan dès l'ouverture, avant même le déverrouillage ; l'alerte s'affiche juste après le déverrouillage. Aucun message si le VPN est connecté.",
             rows: [
                 RowItem(
                     id: "vpn_status",
@@ -831,41 +840,71 @@ final class SettingsViewController_V37: UIViewController {
                         VPNGuard.openVPNSettings()
                     }
                 ),
-                RowItem(
-                    id: "tor_mode",
-                    title: "Réseau Tor (remplace le VPN)",
-                    subtitle: TorService.shared.mode.detail,
-                    symbol: "shield.lefthalf.filled",
-                    badgeColor: TorService.shared.mode == .off ? .systemGray : .systemPurple,
-                    kind: .valueNavigation(detail: TorService.shared.mode.label) { [weak self] in
-                        ThemeManager.shared.haptic()
-                        self?.presentTorModePicker()
-                    }
-                ),
-                RowItem(
-                    id: "tor_status",
-                    title: "État de Tor",
-                    subtitle: TorService.shared.state.label,
-                    symbol: "circle.hexagongrid.fill",
-                    badgeColor: TorService.shared.state.isHealthy
-                        ? UIColor.systemGreen
-                        : (TorService.shared.state == .off ? .systemGray : .systemOrange),
-                    kind: .valueNavigation(detail: "Diagnostic") { [weak self] in
-                        self?.presentTorStatusAlert()
-                    }
-                ),
-                RowItem(
-                    id: "tor_identity",
-                    title: "Nouvelle identité Tor",
-                    subtitle: "Nouveaux circuits · relais de sortie différent",
-                    symbol: "arrow.triangle.2.circlepath",
-                    badgeColor: .systemTeal,
-                    kind: .action(destructive: false, tint: accent) { [weak self] in
-                        TorService.shared.newIdentity()
-                        self?.showBanner("Tor : nouvelle identité demandée")
-                    }
-                )
             ]
+        ))
+
+        // 2d. Mise à jour de l'app (4.6.0)
+        let upd = UpdateService.shared
+        let hostKind = UpdateService.hostKind
+        var updateRows: [RowItem] = [
+            RowItem(
+                id: "update_version",
+                title: "Version installée",
+                subtitle: "calcul'ette \(UpdateService.currentVersion) (\(UpdateService.currentBuild))" + (hostKind == .standalone ? "" : " · via \(hostKind.label)"),
+                symbol: "app.badge.fill",
+                badgeColor: .systemGray,
+                kind: .info(detail: UpdateService.currentVersion)
+            ),
+            RowItem(
+                id: "update_check",
+                title: "Vérifier les mises à jour",
+                subtitle: upd.checkStatusText,
+                symbol: "arrow.triangle.2.circlepath",
+                badgeColor: upd.isUpdateAvailable ? .systemGreen : .systemBlue,
+                kind: .action(destructive: false, tint: accent) { [weak self] in
+                    self?.runUpdateCheck()
+                }
+            ),
+            RowItem(
+                id: "update_download",
+                title: "Télécharger la dernière version",
+                subtitle: upd.downloadRowText,
+                symbol: "square.and.arrow.down.fill",
+                badgeColor: upd.isUpdateAvailable ? .systemGreen : .systemIndigo,
+                kind: .action(destructive: false, tint: upd.isUpdateAvailable ? .systemGreen : accent) { [weak self] in
+                    self?.startIPADownload()
+                }
+            )
+        ]
+        if let ipa = upd.ipaFileURL {
+            updateRows.append(RowItem(
+                id: "update_share",
+                title: "Partager l'IPA",
+                subtitle: "Téléchargée : \(ipa.lastPathComponent) (\(OfflineFormat.bytes(upd.ipaFileSize))) · non chiffrée",
+                symbol: "square.and.arrow.up.fill",
+                badgeColor: .systemGreen,
+                kind: .action(destructive: false, tint: accent) { [weak self] in
+                    self?.shareDownloadedIPA()
+                }
+            ))
+        }
+        if hostKind != .standalone {
+            updateRows.append(RowItem(
+                id: "update_kill",
+                title: "Tuer l'app pour mettre à jour depuis la page de Sources",
+                subtitle: "Dans \(hostKind.label), l'IPA téléchargée ici ne s'installe pas toute seule : fermez l'app, puis installez la nouvelle version depuis les Sources de \(hostKind.label).",
+                symbol: "xmark.circle.fill",
+                badgeColor: .systemRed,
+                kind: .action(destructive: true, tint: nil) { [weak self] in
+                    self?.confirmKillForSourcesUpdate()
+                }
+            ))
+        }
+        built.append(SectionModel(
+            id: .update,
+            header: "Mise à jour de l'app",
+            footer: "La vérification interroge la source officielle (anonymousdev-1.github.io/source). « Télécharger la dernière version » enregistre l'IPA (non chiffrée) dans Fichiers › calcul'ette › Mises à jour — remplacée à chaque nouveau téléchargement : pratique pour l'envoyer à SideStore, LiveContainer, TrollStore ou à un autre appareil. Vérification automatique à chaque démarrage.",
+            rows: updateRows
         ))
 
         // 3. Appearance, Content & Thumbnails

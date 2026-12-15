@@ -243,12 +243,6 @@ final class VPNGuard: NSObject {
     }
 
     private func showWarning(isDrop: Bool) {
-        // Tor remplace le VPN : quand il est activé (même en cours de connexion),
-        // l'utilisateur a choisi sa protection — aucune alerte VPN.
-        guard TorService.shared.mode == .off else {
-            TopBannerCenter.shared.dismiss(id: Self.bannerID)
-            return
-        }
         ThemeManager.shared.notificationHaptic(.warning)
         TopBannerCenter.shared.show(
             id: Self.bannerID,
@@ -256,7 +250,7 @@ final class VPNGuard: NSObject {
             title: isDrop ? "VPN coupé" : "VPN déconnecté",
             message: isDrop
                 ? "Votre VPN externe vient de se déconnecter. Votre connexion n'est plus protégée."
-                : "Aucun VPN externe actif (Mullvad, NordVPN, Proton…). Votre connexion n'est pas protégée. Tor peut la remplacer.",
+                : "Aucun VPN externe actif (Mullvad, NordVPN, Proton…). Votre connexion n'est pas protégée.",
             actions: [
                 TopBannerCenter.Action(title: "Réglages VPN") {
                     VPNGuard.openVPNSettings()
@@ -271,14 +265,6 @@ final class VPNGuard: NSObject {
                             ThemeManager.shared.notificationHaptic(.error)
                         }
                     }
-                },
-                TopBannerCenter.Action(title: "Activer Tor") {
-                    TorService.shared.setMode(.on)
-                    TopBannerCenter.shared.dismiss(id: VPNGuard.bannerID)
-                    TopBannerCenter.shared.show(id: "tor-starting", style: .info,
-                                                title: "Tor démarre…",
-                                                message: "Tout le trafic de l'app passera par Tor dès la connexion au réseau.",
-                                                actions: [], autoHide: 4)
                 }
             ],
             autoHide: nil

@@ -40,6 +40,10 @@
     </dict>
     <key>LSRequiresIPhoneOS</key>
     <true/>
+    <key>UIFileSharingEnabled</key>
+    <true/>
+    <key>LSSupportsOpeningDocumentsInPlace</key>
+    <true/>
     <key>NSFaceIDUsageDescription</key>
     <string>Déverrouiller l'application avec Face ID.</string>
     <key>NSCameraUsageDescription</key>

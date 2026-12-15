@@ -70,7 +70,6 @@ final class NativeMediaResourceLoader: NSObject, AVAssetResourceLoaderDelegate, 
         config.httpMaximumConnectionsPerHost = 6
         config.timeoutIntervalForRequest = 15
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        TorService.apply(to: config, route: .media)
         self.session = URLSession(configuration: config, delegate: self, delegateQueue: delegateQueue)
     }
 

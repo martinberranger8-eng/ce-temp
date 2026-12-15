@@ -58,9 +58,6 @@ final class ModernAPIService {
 
     private init() {
         AccountSession.shared.ensureFreshCookies()
-        NotificationCenter.default.addObserver(forName: .torStateChanged, object: nil, queue: .main) { [weak self] _ in
-            self?.rebuildAnonymousSession()
-        }
     }
 
     // MARK: - Networking
@@ -106,7 +103,6 @@ final class ModernAPIService {
         cfg.httpCookieAcceptPolicy = .never
         cfg.httpCookieStorage = nil
         cfg.timeoutIntervalForRequest = 20
-        TorService.apply(to: cfg, route: .api)
         return URLSession(configuration: cfg)
     }
 
@@ -139,7 +135,7 @@ final class ModernAPIService {
 
     private func dataWithResponse(with req: URLRequest) async throws -> (Data, HTTPURLResponse?) {
         try await withCheckedThrowingContinuation { cont in
-            TorService.shared.sharedSession.dataTask(with: req) { data, resp, err in
+            URLSession.shared.dataTask(with: req) { data, resp, err in
                 if let err = err { cont.resume(throwing: err); return }
                 guard let data = data else { cont.resume(throwing: ModernAPIError.noData); return }
                 let http = resp as? HTTPURLResponse

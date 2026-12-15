@@ -580,7 +580,7 @@ final class AccountSession {
         pageReq.cachePolicy = .reloadIgnoringLocalCacheData
         pageReq.timeoutInterval = 30
 
-        TorService.shared.sharedSession.dataTask(with: pageReq) { [weak self] data, response, error in
+        URLSession.shared.dataTask(with: pageReq) { [weak self] data, response, error in
             guard let self = self else { return }
             guard error == nil,
                   let data = data,
@@ -641,7 +641,7 @@ final class AccountSession {
             authReq.setValue(finalLoginURL.absoluteString, forHTTPHeaderField: "Referer")
             authReq.httpBody = payload.map { "\(self.formEncode($0.0))=\(self.formEncode($0.1))" }.joined(separator: "&").data(using: .utf8)
 
-            TorService.shared.sharedSession.dataTask(with: authReq) { authData, _, authErr in
+            URLSession.shared.dataTask(with: authReq) { authData, _, authErr in
                 guard authErr == nil, let authData = authData else {
                     self.finishOutcome(.failure("La requête d'authentification a échoué."), completion)
                     return
@@ -726,7 +726,7 @@ final class AccountSession {
         req.setValue(challenge.referer, forHTTPHeaderField: "Referer")
         req.httpBody = payload.map { "\(formEncode($0.0))=\(formEncode($0.1))" }.joined(separator: "&").data(using: .utf8)
 
-        TorService.shared.sharedSession.dataTask(with: req) { [weak self] data, _, err in
+        URLSession.shared.dataTask(with: req) { [weak self] data, _, err in
             guard let self = self else { return }
             guard err == nil,
                   let data = data,
@@ -803,13 +803,36 @@ final class AccountSession {
         followReq.cachePolicy = .reloadIgnoringLocalCacheData
         followReq.timeoutInterval = 25
 
-        TorService.shared.sharedSession.dataTask(with: followReq) { [weak self] data, resp, _ in
+        URLSession.shared.dataTask(with: followReq) { [weak self] data, resp, _ in
             if let finalHost = (resp as? HTTPURLResponse)?.url?.host, finalHost.hasSuffix("pornhub.com") {
                 self?.activeHost = finalHost
             }
             let html = data.flatMap { String(data: $0, encoding: .utf8) ?? String(data: $0, encoding: .isoLatin1) }
             finalize(html)
         }.resume()
+    }
+
+    // MARK: - Connexion via le site (CAPTCHA) — 4.6.0
+
+    /// Adopte une session créée DANS la WebView (le site, avec captcha résolu à la main) :
+    /// les cookies web ont déjà été poussés dans HTTPCookieStorage.shared — on vérifie que
+    /// la page d'accueil authentifiée donne bien un pseudo, et on marque l'app connectée.
+    func adoptWebLoginSession(completion: @escaping (_ ok: Bool, _ username: String) -> Void) {
+        ensureFreshCookies()
+        resolveUsernameFromAuthenticatedPage { [weak self] username in
+            guard let self = self else { return }
+            let clean = !username.isEmpty && !username.contains("@")
+            if clean {
+                self.isLoggedIn = true
+                self.captureCurrentHTTPCookies()
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .didUpdateAccountSession, object: nil)
+                    completion(true, username)
+                }
+            } else {
+                DispatchQueue.main.async { completion(false, "") }
+            }
+        }
     }
 
     // MARK: - Silent Auto-Relogin
@@ -846,7 +869,7 @@ final class AccountSession {
         req.cachePolicy = .reloadIgnoringLocalCacheData
         req.timeoutInterval = 20
 
-        TorService.shared.sharedSession.dataTask(with: req) { [weak self] data, resp, _ in
+        URLSession.shared.dataTask(with: req) { [weak self] data, resp, _ in
             guard let self = self else { return }
             if let host = (resp as? HTTPURLResponse)?.url?.host, host.hasSuffix("pornhub.com") {
                 self.activeHost = host

@@ -24,17 +24,10 @@ jobs:
           sudo xcode-select -s "$XCODE/Contents/Developer"
           xcodebuild -version
 
-      - name: Install CocoaPods dependencies
-        run: |
-          if ! command -v pod >/dev/null 2>&1; then
-            brew install cocoapods
-          fi
-          pod install
-
       - name: Build (xcodebuild archive)
         run: |
           set -o pipefail
-          xcodebuild -workspace calcul-ette.xcworkspace -scheme "calcul-ette" -configuration Release \
+          xcodebuild -project calcul-ette.xcodeproj -scheme "calcul-ette" -configuration Release \
             -sdk iphoneos -destination "generic/platform=iOS" \
             -archivePath "$RUNNER_TEMP/app.xcarchive" archive \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -51,12 +44,12 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP/Info.plist"
           mkdir -p "$RUNNER_TEMP/pkg/Payload"
           cp -R "$APP" "$RUNNER_TEMP/pkg/Payload/"
-          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/calculette_V45_7.ipa" Payload)
-          ls -lh "$RUNNER_TEMP/calculette_V45_7.ipa"
+          (cd "$RUNNER_TEMP/pkg" && zip -qry "$RUNNER_TEMP/calculette_V46_0.ipa" Payload)
+          ls -lh "$RUNNER_TEMP/calculette_V46_0.ipa"
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: CalculEtte-IPA
-          path: ${{ runner.temp }}/calculette_V45_7.ipa
+          path: ${{ runner.temp }}/calculette_V46_0.ipa
           if-no-files-found: error

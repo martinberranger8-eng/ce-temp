@@ -64,14 +64,7 @@ final class HLSCacheProxy {
         config.timeoutIntervalForResource = 180
         config.httpShouldSetCookies = false
         config.waitsForConnectivity = false
-        TorService.apply(to: config, route: .media)
         return config
-    }
-
-    private func rebuildSession() {
-        let old = session
-        session = URLSession(configuration: Self.makeConfiguration())
-        old.finishTasksAndInvalidate()
     }
 
     private init() {
@@ -82,13 +75,6 @@ final class HLSCacheProxy {
         cacheDir = base.appendingPathComponent("VideoPrebuffer_V40", isDirectory: true)
         try? FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
 
-        NotificationCenter.default.addObserver(
-            forName: .torStateChanged,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.rebuildSession()
-        }
     }
 
     // MARK: - Public API
