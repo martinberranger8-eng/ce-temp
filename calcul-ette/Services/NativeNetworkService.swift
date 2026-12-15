@@ -505,8 +505,9 @@ final class TorService {
 
     private func handleStartupFailure(reason: String) {
         torLogTail = TorService.readLogTail()
-        let detail = torLogTail.last { !$0.isEmpty } ?? reason
-        state = .failed(detail)
+        // Garder la RAISON de l'échec (l'étape exacte) : la dernière ligne du journal
+        // n'est pas forcément la cause (souvent un simple « control connection opened »).
+        state = .failed(reason)
         notifyState()
     }
 
@@ -520,22 +521,32 @@ final class TorService {
             handleStartupFailure(reason: "port de contrôle (\(error.localizedDescription))")
             return
         }
-        // Le cookie peut prendre quelques centaines de ms après le fichier de contrôle.
+        // Le cookie peut apparaître BIEN après le fichier de contrôle (appareil lent,
+        // premier lancement) : jusqu'à 10 s d'essais, avec lecture directe du fichier
+        // control_auth_cookie en filet (OnionBrowser lit le fichier lui-même).
         var cookie: Data?
-        for _ in 0 ..< 3 {
+        var cookieBytes = 0
+        for _ in 0 ..< 20 {
             cookie = conf.cookie
-            if cookie != nil { break }
-            Thread.sleep(forTimeInterval: 0.25)
+            if cookie == nil || cookie!.isEmpty {
+                let cookieURL = TorService.dataDirectory().appendingPathComponent("control_auth_cookie")
+                cookie = try? Data(contentsOf: cookieURL)
+            }
+            if let ck = cookie, !ck.isEmpty {
+                cookieBytes = ck.count
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.5)
         }
-        guard let cookie = cookie else {
-            handleStartupFailure(reason: "cookie de contrôle illisible")
+        guard let cookie = cookie, !cookie.isEmpty else {
+            handleStartupFailure(reason: "cookie de contrôle illisible après 10 s (fichier control_auth_cookie absent du dossier Tor)")
             return
         }
         c.authenticate(with: cookie) { [weak self] success, _ in
             guard let self = self else { return }
             guard success else {
                 DispatchQueue.main.async {
-                    self.handleStartupFailure(reason: "authentification refusée")
+                    self.handleStartupFailure(reason: "authentification au port de contrôle refusée (cookie lu : \(cookieBytes) octets)")
                 }
                 return
             }
@@ -629,9 +640,9 @@ final class TorService {
             }
             guard DispatchTime.now() > self.guardDeadline else { return }
             if self.controller != nil, !self.restartPending {
-                if self.guardHups >= 2 {
+                if self.guardHups >= 4 {
                     DispatchQueue.main.async {
-                        self.handleStartupFailure(reason: "bootstrap bloqué (relances épuisées)")
+                        self.handleStartupFailure(reason: "bootstrap bloqué (aucun progrès après 4 relances internes, ~2,5 min)")
                     }
                     return
                 }
@@ -652,7 +663,7 @@ final class TorService {
 
     // MARK: Diagnostics (visibles dans l'app)
 
-    static func readLogTail(maxLines: Int = 14) -> [String] {
+    static func readLogTail(maxLines: Int = 60) -> [String] {
         let logURL = dataDirectory().appendingPathComponent("tor.log")
         guard let raw = try? String(contentsOf: logURL, encoding: .utf8) else { return [] }
         let lines = raw.components(separatedBy: .newlines).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -663,6 +674,9 @@ final class TorService {
         var lines: [String] = []
         lines.append("Mode : \(mode.label)")
         lines.append("État : \(state.label)")
+        if case .failed(let reason) = state {
+            lines.append("Étape en échec : \(reason)")
+        }
         let portDesc = socksPort.map { "127.0.0.1:\($0) — \(TorService.proxyReady ? "actif" : "inactif")" } ?? "(non résolu)"
         lines.append("Proxy SOCKS5 local : \(portDesc)")
         lines.append("Client Tor : \(thread?.isExecuting == true ? "en vie" : "arrêté")")
