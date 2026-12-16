@@ -952,7 +952,7 @@ final class SettingsViewController_V37: UIViewController {
         built.append(SectionModel(
             id: .update,
             header: "Mise à jour de l'app",
-            footer: "La vérification interroge la source officielle (anonymousdev-1.github.io/source). « Télécharger la dernière version » enregistre l'IPA (non chiffrée) dans Fichiers › calcul'ette › Mises à jour — remplacée à chaque nouveau téléchargement : pratique pour l'envoyer à SideStore, LiveContainer, TrollStore ou à un autre appareil. Vérification automatique à chaque démarrage.",
+            footer: "La vérification interroge la source officielle (calcul-ette.pages.dev/apps.json). « Télécharger la dernière version » enregistre l'IPA (non chiffrée) dans Fichiers › calcul'ette › Mises à jour — remplacée à chaque nouveau téléchargement : pratique pour l'envoyer à SideStore, LiveContainer, TrollStore ou à un autre appareil. Vérification automatique à chaque démarrage.",
             rows: updateRows
         ))
 
