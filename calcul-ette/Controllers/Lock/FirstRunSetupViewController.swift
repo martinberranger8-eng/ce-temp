@@ -38,6 +38,18 @@ final class FirstRunSetupViewController: UIViewController {
 
     private var hasCode: Bool { AppSettings.shared.hasPasscode }
 
+    /// Appelée à la fin du setup (Terminer ou Passer) : SceneDelegate installe
+    /// alors l'interface principale. Fallback : dismiss si aucun callback fourni.
+    var onFinish: (() -> Void)?
+
+    private func completeSetup() {
+        if let onFinish {
+            onFinish()
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
@@ -274,12 +286,12 @@ final class FirstRunSetupViewController: UIViewController {
         guard hasCode else { return }
         ThemeManager.shared.notificationHaptic(.success)
         AppSettings.shared.isSetupCompleted = true
-        dismiss(animated: true)
+        completeSetup()
     }
 
     @objc private func skipTapped() {
         ThemeManager.shared.haptic()
         AppSettings.shared.isSetupCompleted = true
-        dismiss(animated: true)
+        completeSetup()
     }
 }

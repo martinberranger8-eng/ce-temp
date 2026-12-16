@@ -10,24 +10,43 @@ import UIKit
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
+    private var hostScene: UIWindowScene?
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = (scene as? UIWindowScene) else { return }
+        hostScene = windowScene
 
         let window = UIWindow(windowScene: windowScene)
-        window.rootViewController = TabBarController()
         self.window = window
+
+        // V465 : première configuration — l'écran de configuration EST la racine de la
+        // fenêtre (aucune présentation modale pendant willConnectTo : sur iOS 15 la vue
+        // présentée trop tôt peut s'afficher vide = écran noir).
+        let isFirstRun = !AppSettings.shared.hasPasscode && !AppSettings.shared.isSetupCompleted
+        if isFirstRun {
+            let setup = FirstRunSetupViewController()
+            setup.onFinish = { [weak self] in self?.installMainInterface() }
+            window.rootViewController = setup
+        } else {
+            window.rootViewController = TabBarController()
+        }
         window.makeKeyAndVisible()
 
         ThemeManager.shared.apply()
-        AppLockManager.shared.attach(scene: windowScene, mainWindow: window)
 
-        // V464 : première configuration — code d'accès + mode incognito (une seule fois).
-        if !AppSettings.shared.hasPasscode && !AppSettings.shared.isSetupCompleted {
-            let setup = FirstRunSetupViewController()
-            setup.modalPresentationStyle = .overFullScreen
-            window.rootViewController?.present(setup, animated: false)
+        // Le verrouillage / le leurre ne s'attachent qu'une fois la configuration terminée.
+        if !isFirstRun {
+            AppLockManager.shared.attach(scene: windowScene, mainWindow: window)
         }
+    }
+
+    /// V465 : installe l'interface principale à la fin de la première configuration
+    /// puis attache le verrouillage (le leurre s'affiche si le mode incognito est actif).
+    func installMainInterface() {
+        guard let window, let scene = hostScene else { return }
+        window.rootViewController = TabBarController()
+        ThemeManager.shared.apply()
+        AppLockManager.shared.attach(scene: scene, mainWindow: window)
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {}
