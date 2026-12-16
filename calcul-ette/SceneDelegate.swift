@@ -19,10 +19,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: windowScene)
         self.window = window
 
-        // V465 : première configuration — l'écran de configuration EST la racine de la
+        // V465/V467 : première configuration — l'écran de configuration EST la racine de la
         // fenêtre (aucune présentation modale pendant willConnectTo : sur iOS 15 la vue
         // présentée trop tôt peut s'afficher vide = écran noir).
-        let isFirstRun = !AppSettings.shared.hasPasscode && !AppSettings.shared.isSetupCompleted
+        // Le 1er démarrage se détermine UNIQUEMENT par le flag UserDefaults (effacé à chaque
+        // désinstallation) — JAMAIS par le code du Keychain, qui survit à la désinstallation
+        // (iOS standard comme LiveContainer) et faisait sauter l'écran à tort.
+        let isFirstRun = !AppSettings.shared.isSetupCompleted
         if isFirstRun {
             let setup = FirstRunSetupViewController()
             setup.onFinish = { [weak self] in self?.installMainInterface() }
