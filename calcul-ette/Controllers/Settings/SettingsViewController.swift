@@ -150,6 +150,45 @@ final class SettingsViewController_V37: UIViewController {
         }
     }
 
+    /// 4.6.2 : saisie/modification de l'URL de la source de mises à jour.
+    private func presentSourceURLField() {
+        ThemeManager.shared.haptic()
+        let alert = UIAlertController(
+            title: "Adresse de la source",
+            message: "URL du fichier apps.json de la source calcul'ette (sur le serveur de l'éditeur). Les mises à jour et le téléchargement de l'IPA seront vérifiés sur cette adresse.",
+            preferredStyle: .alert
+        )
+        alert.addTextField { tf in
+            tf.text = UpdateService.sourceURL
+            tf.keyboardType = .URL
+            tf.autocorrectionType = .no
+            tf.autocapitalizationType = .none
+            tf.placeholder = "https://…/apps.json"
+        }
+        alert.addAction(UIAlertAction(title: "Annuler", style: .cancel))
+        alert.addAction(UIAlertAction(title: "Réinitialiser", style: .destructive) { [weak self] _ in
+            UpdateService.sourceURL = ""
+            self?.reloadRows()
+            self?.showBanner("Adresse de la source réinitialisée")
+        })
+        alert.addAction(UIAlertAction(title: "Enregistrer", style: .default) { [weak self] _ in
+            var url = alert.textFields?.first?.text ?? ""
+            url = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let comps = URLComponents(string: url), comps.scheme == "https", comps.host != nil else {
+                self?.showBanner("URL invalide (doit commencer par https://)")
+                return
+            }
+            UpdateService.sourceURL = url
+            self?.reloadRows()
+            self?.showBanner("Source enregistrée ✓ — vérification dans 1 s…")
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                self?.runUpdateCheck()
+            }
+        })
+        anchorSheet(alert)
+        present(alert, animated: true)
+    }
+
     private func startIPADownload() {
         ThemeManager.shared.haptic()
         UpdateService.shared.downloadLatestIPA()
@@ -863,6 +902,16 @@ final class SettingsViewController_V37: UIViewController {
                 badgeColor: upd.isUpdateAvailable ? .systemGreen : .systemBlue,
                 kind: .action(destructive: false, tint: accent) { [weak self] in
                     self?.runUpdateCheck()
+                }
+            ),
+            RowItem(
+                id: "update_source_url",
+                title: "Adresse de la source",
+                subtitle: upd.isSourceCustom ? UpdateService.sourceURL : "Par défaut (modifiable) — \(UpdateService.sourceURL)",
+                symbol: "link",
+                badgeColor: .systemIndigo,
+                kind: .valueNavigation(detail: "Modifier") { [weak self] in
+                    self?.presentSourceURLField()
                 }
             ),
             RowItem(

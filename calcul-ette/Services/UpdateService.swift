@@ -57,8 +57,28 @@ final class UpdateService: NSObject {
     // MARK: - État
 
     static let shared = UpdateService()
-    private static let sourceBase = "https://anonymousdev-1.github.io/source/apps.json"
     private static let ipaFileName = "calcul-ette-derniere.ipa"
+
+    // 4.6.2 — l'adresse de la source de mises à jour est MODIFIABLE dans Réglages ›
+    // Mise à jour de l'app › « Adresse de la source » : la distribution migre sur le
+    // serveur de l'éditeur, il suffit d'y coller l'URL du apps.json de cette source.
+    static let sourceURLKey = "updateSourceURL_V462"
+    public static let defaultSourceURL = "https://anonymousdev-1.github.io/source/apps.json"
+
+    static var sourceURL: String {
+        get {
+            let stored = UserDefaults.standard.string(forKey: sourceURLKey) ?? ""
+            return stored.isEmpty ? defaultSourceURL : stored
+        }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed == defaultSourceURL {
+                UserDefaults.standard.removeObject(forKey: sourceURLKey)
+            } else {
+                UserDefaults.standard.set(trimmed, forKey: sourceURLKey)
+            }
+        }
+    }
 
     private(set) var latest: LatestInfo?
     private(set) var lastCheckDate: Date?
@@ -69,6 +89,11 @@ final class UpdateService: NSObject {
     private var launchPromptShown = false
     private var downloadSession: URLSession?
     private var downloadDelegate: IPADownloadSession?
+
+    /// La source a-t-elle été personnalisée (URL de l'éditeur) ?
+    var isSourceCustom: Bool {
+        UserDefaults.standard.string(forKey: Self.sourceURLKey)?.isEmpty == false
+    }
 
     /// La version la plus récente de la source est-elle plus récente que l'app ?
     var isUpdateAvailable: Bool {
@@ -182,7 +207,11 @@ final class UpdateService: NSObject {
         isChecking = true
         DispatchQueue.main.async { NotificationCenter.default.post(name: .didUpdateAppSettings, object: nil) }
 
-        var comps = URLComponents(string: Self.sourceBase)!
+        guard var comps = URLComponents(string: Self.sourceURL) else {
+            self.lastError = "adresse de la source invalide"
+            DispatchQueue.main.async { completion(.failure(self.lastError!)) }
+            return
+        }
         comps.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
         var req = URLRequest(url: comps.url!)
         req.timeoutInterval = 15
