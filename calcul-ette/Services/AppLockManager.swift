@@ -24,6 +24,8 @@ final class AppLockManager {
     private weak var hostScene: UIWindowScene?
     private weak var mainAppWindow: UIWindow?
     private var lockWindow: UIWindow?
+    /// V466 : gate demandé pendant willConnectTo (fenêtre sans géométrie) — présenté au premier sceneDidBecomeActive.
+    private var pendingLaunchGate = false
     private var switcherBlurView: UIVisualEffectView?
     private var backgroundEnteredAt: Date?
     private(set) var isLocked: Bool = false
@@ -33,8 +35,14 @@ final class AppLockManager {
     func attach(scene: UIWindowScene, mainWindow: UIWindow) {
         self.hostScene = scene
         self.mainAppWindow = mainWindow
-        if AppSettings.shared.isAppLockEnabled {
+        guard AppSettings.shared.isAppLockEnabled else { return }
+        if scene.activationState == .foregroundActive {
+            // Scène déjà active (setup terminé, session en cours) : géométrie valide.
             presentLockGate(startInCalculator: AppSettings.shared.directCalculatorStealthMode, animated: false)
+        } else {
+            // willConnectTo : la fenêtre n'a pas encore de bounds fiables — différer,
+            // sinon le contenu se dessine en 0×0 (fenêtre noire vide sur iOS 15).
+            pendingLaunchGate = true
         }
     }
 
@@ -46,6 +54,12 @@ final class AppLockManager {
     }
 
     func handleDidBecomeActive() {
+        if pendingLaunchGate {
+            pendingLaunchGate = false
+            if AppSettings.shared.isAppLockEnabled {
+                presentLockGate(startInCalculator: AppSettings.shared.directCalculatorStealthMode, animated: false)
+            }
+        }
         removeSwitcherBlur()
     }
 
@@ -127,22 +141,30 @@ final class AppLockManager {
             rootVC = makePasscodeUnlockController()
         }
         win.rootViewController = rootVC
+        rootVC.loadViewIfNeeded()
+        // La fenêtre dimensionne elle-même sa vue racine : on n'épingle le frame
+        // que si la fenêtre a déjà une géométrie réelle (sinon 0×0 = écran noir).
+        rootVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
         if animated && !UIAccessibility.isReduceMotionEnabled {
             win.alpha = 0
             win.makeKeyAndVisible()
-            rootVC.view.frame = win.bounds
-            rootVC.view.setNeedsLayout()
-            rootVC.view.layoutIfNeeded()
+            if win.bounds.width > 0 {
+                rootVC.view.frame = win.bounds
+                rootVC.view.setNeedsLayout()
+                rootVC.view.layoutIfNeeded()
+            }
             UIView.animate(withDuration: 0.20, delay: 0, options: .curveEaseOut) {
                 win.alpha = 1
             }
         } else {
             win.alpha = 1
             win.makeKeyAndVisible()
-            rootVC.view.frame = win.bounds
-            rootVC.view.setNeedsLayout()
-            rootVC.view.layoutIfNeeded()
+            if win.bounds.width > 0 {
+                rootVC.view.frame = win.bounds
+                rootVC.view.setNeedsLayout()
+                rootVC.view.layoutIfNeeded()
+            }
         }
     }
 
