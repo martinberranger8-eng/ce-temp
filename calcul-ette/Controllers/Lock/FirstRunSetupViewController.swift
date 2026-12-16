@@ -36,6 +36,8 @@ final class FirstRunSetupViewController: UIViewController {
     private let skipButton = UIButton(type: .system)
     private let footnoteLabel = UILabel()
 
+    private var hasCode: Bool { AppSettings.shared.hasPasscode }
+
     // MARK: - Lifecycle
 
     override func viewDidLoad() {
