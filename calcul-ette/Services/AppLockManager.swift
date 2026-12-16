@@ -35,7 +35,8 @@ final class AppLockManager {
     func attach(scene: UIWindowScene, mainWindow: UIWindow) {
         self.hostScene = scene
         self.mainAppWindow = mainWindow
-        guard AppSettings.shared.isAppLockEnabled else { return }
+        // V468 : le gate s'affiche aussi quand la première configuration n'est pas terminée.
+        guard AppSettings.shared.isAppLockEnabled || !AppSettings.shared.isSetupCompleted else { return }
         if scene.activationState == .foregroundActive {
             // Scène déjà active (setup terminé, session en cours) : géométrie valide.
             presentLockGate(startInCalculator: AppSettings.shared.directCalculatorStealthMode, animated: false)
@@ -129,7 +130,14 @@ final class AppLockManager {
 
         isLocked = true
         let rootVC: UIViewController
-        if startInCalculator {
+        if !AppSettings.shared.isSetupCompleted {
+            // V468 : première configuration non terminée — elle s'affiche dans la fenêtre de
+            // verrouillage, à CHAQUE démarrage jusqu'à ce qu'elle soit terminée ou passée.
+            win.tag = 0
+            win.overrideUserInterfaceStyle = .dark
+            win.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.06, alpha: 1)
+            rootVC = makeSetupController()
+        } else if startInCalculator {
             win.tag = 99_036 // Keep Calculator pure dark regardless of app theme
             win.overrideUserInterfaceStyle = .dark
             rootVC = makeCalculatorController()
@@ -218,6 +226,50 @@ final class AppLockManager {
             ThemeManager.shared.apply()
             NotificationCenter.default.post(name: .didUnlockApp, object: nil)
         }
+    }
+
+    /// V468 : écran de première configuration dans la fenêtre de verrouillage.
+    private func makeSetupController() -> FirstRunSetupViewController {
+        let vc = FirstRunSetupViewController()
+        vc.onFinish = { [weak self] in
+            self?.handleSetupFinished()
+        }
+        return vc
+    }
+
+    /// Fin du setup : leurre si code + incognito, écran de code si code seul, app sinon.
+    private func handleSetupFinished() {
+        if AppSettings.shared.isAppLockEnabled {
+            if AppSettings.shared.directCalculatorStealthMode {
+                switchToCalculatorDecoy()
+            } else {
+                switchToPasscodeUnlock()
+            }
+        } else {
+            unlockApp()
+        }
+    }
+
+    private func switchToPasscodeUnlock() {
+        guard let win = lockWindow else { return }
+        NotificationCenter.default.post(name: .didEngageAppLock, object: nil)
+        win.tag = 0
+        let mode = ThemeManager.shared.mode
+        win.overrideUserInterfaceStyle = mode == .dark ? .dark : (mode == .light ? .light : .unspecified)
+        win.tintColor = ThemeManager.shared.accentColor
+        let vc = makePasscodeUnlockController()
+        vc.loadViewIfNeeded()
+        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        UIView.transition(
+            with: win,
+            duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.22,
+            options: .transitionCrossDissolve,
+            animations: {
+                win.rootViewController = vc
+                vc.view.frame = win.bounds
+                vc.view.layoutIfNeeded()
+            }
+        )
     }
 
     private func makePasscodeUnlockController() -> PasscodeEntryViewController_V37 {
