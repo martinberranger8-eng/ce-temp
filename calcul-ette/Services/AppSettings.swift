@@ -118,6 +118,7 @@ final class AppSettings {
         static let prefetchThumbnails = "v36.prefetchThumbnails"
         static let onlyHDByDefault = "v36.onlyHDByDefault"
         static let hapticsEnabled = "v36.hapticsEnabled"
+        static let setupCompleted = "v464.setupCompleted"
     }
 
     private init() {
@@ -128,7 +129,7 @@ final class AppSettings {
         defaults.register(defaults: [
             Keys.lockEnabled: false,
             Keys.lockDelay: LockDelay.immediately.rawValue,
-            Keys.directCalculatorMode: false,
+            Keys.directCalculatorMode: true,
             Keys.biometricsEnabled: false,
             Keys.privacyBlurInSwitcher: true,
             Keys.preferredVideoQuality: VideoQuality.auto720.rawValue,
@@ -246,6 +247,12 @@ final class AppSettings {
         set { defaults.set(newValue, forKey: Keys.directCalculatorMode); notifyChanged() }
     }
 
+    /// V464 : la première configuration (code + mode incognito) a été vue ou passée.
+    var isSetupCompleted: Bool {
+        get { defaults.bool(forKey: Keys.setupCompleted) }
+        set { defaults.set(newValue, forKey: Keys.setupCompleted) }
+    }
+
     var biometricsEnabled: Bool {
         get { defaults.bool(forKey: Keys.biometricsEnabled) }
         set { defaults.set(newValue, forKey: Keys.biometricsEnabled); notifyChanged() }
@@ -323,7 +330,7 @@ final class AppSettings {
 
     func resetPreferencesKeepingPasscode() {
         defaults.set(LockDelay.immediately.rawValue, forKey: Keys.lockDelay)
-        defaults.set(false, forKey: Keys.directCalculatorMode)
+        defaults.set(true, forKey: Keys.directCalculatorMode)
         defaults.set(false, forKey: Keys.biometricsEnabled)
         defaults.set(true, forKey: Keys.privacyBlurInSwitcher)
         defaults.set(VideoQuality.auto720.rawValue, forKey: Keys.preferredVideoQuality)

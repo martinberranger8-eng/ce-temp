@@ -21,6 +21,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
         ThemeManager.shared.apply()
         AppLockManager.shared.attach(scene: windowScene, mainWindow: window)
+
+        // V464 : première configuration — code d'accès + mode incognito (une seule fois).
+        if !AppSettings.shared.hasPasscode && !AppSettings.shared.isSetupCompleted {
+            let setup = FirstRunSetupViewController()
+            setup.modalPresentationStyle = .overFullScreen
+            window.rootViewController?.present(setup, animated: false)
+        }
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {}
