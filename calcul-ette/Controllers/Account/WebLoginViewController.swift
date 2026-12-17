@@ -55,6 +55,11 @@ final class WebLoginViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         setupUI()
+        // V4615 : LE mécanisme des anciennes versions contre le voile du site — créer
+        // systématiquement les cookies d'âge/consentement AVANT l'injection dans la
+        // WebView. Sans eux, le site affiche son modal d'âge et floute TOUTE la page
+        // (sur une instance LiveContainer fraîche, ces cookies n'existent pas encore).
+        AccountSession.shared.ensureAgeCookies()
         // V4611 : présenté SANS UINavigationController, navigationItem n'est jamais rendu
         // (ni Annuler ni Terminé) — on installe une barre de repli.
         if navigationController == nil {
