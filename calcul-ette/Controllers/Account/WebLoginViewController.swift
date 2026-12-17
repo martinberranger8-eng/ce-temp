@@ -27,6 +27,7 @@ final class WebLoginViewController: UIViewController {
     private var syncOutDone = false
     private var pollTimer: Timer?
     private var didNotifySuccess = false
+    private var hintTopConstraint: NSLayoutConstraint?
 
     private let startURL: URL = {
         // Page de connexion du site (le formulaire natif part du même endroit).
@@ -53,9 +54,66 @@ final class WebLoginViewController: UIViewController {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         setupUI()
+        // V4611 : présenté SANS UINavigationController, navigationItem n'est jamais rendu
+        // (ni Annuler ni Terminé) — on installe une barre de repli.
+        if navigationController == nil {
+            installFallbackBar()
+        }
         pushAppCookiesIntoWebView {
             self.loadLoginPage()
         }
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // V4611 : aucun flou résiduel ne doit recouvrir cet écran.
+        AppLockManager.shared.purgeSwitcherBlurNow()
+    }
+
+    /// Barre de repli (Annuler / titre / Terminé) quand l'écran n'est pas dans un
+    /// contrôleur de navigation — les navigationItem seraient silencieusement ignorés.
+    private func installFallbackBar() {
+        let bar = UIView()
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(bar)
+
+        let cancel = UIButton(type: .system)
+        cancel.setTitle("Annuler", for: .normal)
+        cancel.addTarget(self, action: #selector(onCancelTap), for: .touchUpInside)
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(cancel)
+
+        let titleLabel = UILabel()
+        titleLabel.text = "Connexion sur le site"
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textAlignment = .center
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(titleLabel)
+
+        let done = UIButton(type: .system)
+        done.setTitle("Terminé", for: .normal)
+        done.titleLabel?.font = .boldSystemFont(ofSize: 17)
+        done.tintColor = ThemeManager.shared.accentColor
+        done.addTarget(self, action: #selector(onDoneTap), for: .touchUpInside)
+        done.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(done)
+
+        NSLayoutConstraint.activate([
+            bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 44),
+            cancel.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 16),
+            cancel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            titleLabel.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
+            titleLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+            done.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -16),
+            done.centerYAnchor.constraint(equalTo: bar.centerYAnchor)
+        ])
+
+        hintTopConstraint?.isActive = false
+        hintTopConstraint = hintLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8)
+        hintTopConstraint?.isActive = true
     }
 
     private func setupUI() {
@@ -86,8 +144,9 @@ final class WebLoginViewController: UIViewController {
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
+        hintTopConstraint = hintLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
         NSLayoutConstraint.activate([
-            hintLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            hintTopConstraint!,
             hintLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
             hintLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
 

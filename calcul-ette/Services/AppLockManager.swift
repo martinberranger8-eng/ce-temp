@@ -237,8 +237,19 @@ final class AppLockManager {
             lockImg.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor)
         ])
 
-        win.addSubview(blur)
+        // V4611 : le flou vit dans la vue RACINE — jamais au-dessus des vues présentées
+        // (ajouté à la fenêtre, il recouvre les modales et restait collé dans LiveContainer,
+        // rendant la connexion web floue et inutilisable).
+        (win.rootViewController?.view ?? win).addSubview(blur)
         switcherBlurView = blur
+    }
+
+    /// V4611 : purge immédiate, sans animation — appelée par les écrans critiques
+    /// (connexion web) pour garantir qu'aucun flou résiduel ne les recouvre.
+    func purgeSwitcherBlurNow() {
+        guard let blur = switcherBlurView else { return }
+        switcherBlurView = nil
+        blur.removeFromSuperview()
     }
 
     private func removeSwitcherBlur() {

@@ -358,7 +358,11 @@ final class LoginViewController: UIViewController {
         ThemeManager.shared.haptic()
         let web = WebLoginViewController()
         web.delegate = self
-        present(web, animated: true)
+        // V4611 : obligatoirement dans un UINavigationController — sinon navigationItem
+        // (Annuler / Terminé) n'est jamais rendu et l'écran est sans issue.
+        let nav = UINavigationController(rootViewController: web)
+        nav.modalPresentationStyle = .fullScreen
+        present(nav, animated: true)
     }
 
     private func setLoading(_ loading: Bool) {
