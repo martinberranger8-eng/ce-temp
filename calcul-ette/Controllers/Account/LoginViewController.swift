@@ -207,6 +207,7 @@ final class LoginViewController: UIViewController {
         contentView.addSubview(errorLabel)
         contentView.addSubview(loginButton)
         contentView.addSubview(webLoginButton)
+        contentView.addSubview(webLoginHint)   // V4613 : le label DOIT être dans la hiérarchie avant ses contraintes (crash 4.6.12)
         contentView.addSubview(cancelButton)
 
         NSLayoutConstraint.activate([
