@@ -376,11 +376,21 @@ final class LoginViewController: UIViewController {
         ThemeManager.shared.haptic()
         let web = WebLoginViewController()
         web.delegate = self
-        // V4611 : obligatoirement dans un UINavigationController — sinon navigationItem
-        // (Annuler / Terminé) n'est jamais rendu et l'écran est sans issue.
         let nav = UINavigationController(rootViewController: web)
         nav.modalPresentationStyle = .fullScreen
-        present(nav, animated: true)
+        // V4614 : la connexion web vit dans sa PROPRE fenêtre (niveau .alert + 2), comme la
+        // fenêtre de verrouillage — aucun voile/flou du conteneur ne peut jamais la recouvrir.
+        if let scene = view.window?.windowScene
+            ?? UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            let w = UIWindow(windowScene: scene)
+            w.windowLevel = .alert + 2
+            w.rootViewController = nav
+            w.makeKeyAndVisible()
+            web.hostWindow = w
+        } else {
+            // Aucune scène disponible : repli sur la présentation classique.
+            present(nav, animated: true)
+        }
     }
 
     private func setLoading(_ loading: Bool) {

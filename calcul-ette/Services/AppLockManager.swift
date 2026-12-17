@@ -237,9 +237,10 @@ final class AppLockManager {
             lockImg.centerYAnchor.constraint(equalTo: blur.contentView.centerYAnchor)
         ])
 
-        // V4611 : le flou vit dans la vue RACINE — jamais au-dessus des vues présentées
-        // (ajouté à la fenêtre, il recouvre les modales et restait collé dans LiveContainer,
-        // rendant la connexion web floue et inutilisable).
+        // V4611/V4614 : le flou vit dans la vue RACINE (jamais sur la fenêtre, jamais
+        // au-dessus des vues présentées) ET n'est pas installé pendant qu'un écran est
+        // présenté — LiveContainer peut déclencher un faux resignActive à tout moment.
+        guard win.rootViewController?.presentedViewController == nil else { return }
         (win.rootViewController?.view ?? win).addSubview(blur)
         switcherBlurView = blur
     }

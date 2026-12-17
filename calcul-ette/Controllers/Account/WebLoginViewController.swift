@@ -20,6 +20,8 @@ protocol WebLoginViewControllerDelegate: AnyObject {
 final class WebLoginViewController: UIViewController {
 
     weak var delegate: WebLoginViewControllerDelegate?
+    /// V4614 : fenêtre dédiée (au-dessus de tout) — aucun voile du conteneur ne peut la recouvrir.
+    var hostWindow: UIWindow?
 
     private var webView: WKWebView!
     private let closeButton = UIBarButtonItem()
@@ -224,9 +226,7 @@ final class WebLoginViewController: UIViewController {
                 if ok {
                     guard !self.didNotifySuccess else { return }
                     self.didNotifySuccess = true
-                    self.dismiss(animated: true) {
-                        self.delegate?.webLoginDidSucceed()
-                    }
+                    self.closeAndNotify { self.delegate?.webLoginDidSucceed() }
                 } else {
                     self.syncOutDone = false
                     self.retryAlert(reason: username.isEmpty ? "aucun compte connecté détecté" : "session invalide")
@@ -255,9 +255,24 @@ final class WebLoginViewController: UIViewController {
     }
 
     @objc private func onCancelTap() {
+        closeAndNotify { [weak self] in
+            self?.delegate?.webLoginDidCancel()
+        }
+    }
+
+    /// V4614 : fermeture = masquer la fenêtre dédiée (repli : dismiss classique).
+    private func closeAndNotify(_ after: @escaping () -> Void) {
         pollTimer?.invalidate()
-        dismiss(animated: true) {
-            self.delegate?.webLoginDidCancel()
+        let w = hostWindow
+        hostWindow = nil
+        if let w {
+            UIView.animate(withDuration: 0.18, animations: { w.alpha = 0 }, completion: { _ in
+                w.isHidden = true
+                w.rootViewController = nil
+                after()
+            })
+        } else {
+            dismiss(animated: true) { after() }
         }
     }
 }
