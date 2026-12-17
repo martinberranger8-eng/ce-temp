@@ -24,8 +24,6 @@ final class AppLockManager {
     private weak var hostScene: UIWindowScene?
     private weak var mainAppWindow: UIWindow?
     private var lockWindow: UIWindow?
-    /// V466 : gate demandé pendant willConnectTo (fenêtre sans géométrie) — présenté au premier sceneDidBecomeActive.
-    private var pendingLaunchGate = false
     private var switcherBlurView: UIVisualEffectView?
     private var backgroundEnteredAt: Date?
     private(set) var isLocked: Bool = false
@@ -35,15 +33,8 @@ final class AppLockManager {
     func attach(scene: UIWindowScene, mainWindow: UIWindow) {
         self.hostScene = scene
         self.mainAppWindow = mainWindow
-        // V468 : le gate s'affiche aussi quand la première configuration n'est pas terminée.
-        guard AppSettings.shared.isAppLockEnabled || !AppSettings.shared.isSetupCompleted else { return }
-        if scene.activationState == .foregroundActive {
-            // Scène déjà active (setup terminé, session en cours) : géométrie valide.
+        if AppSettings.shared.isAppLockEnabled {
             presentLockGate(startInCalculator: AppSettings.shared.directCalculatorStealthMode, animated: false)
-        } else {
-            // willConnectTo : la fenêtre n'a pas encore de bounds fiables — différer,
-            // sinon le contenu se dessine en 0×0 (fenêtre noire vide sur iOS 15).
-            pendingLaunchGate = true
         }
     }
 
@@ -55,12 +46,6 @@ final class AppLockManager {
     }
 
     func handleDidBecomeActive() {
-        if pendingLaunchGate {
-            pendingLaunchGate = false
-            if AppSettings.shared.isAppLockEnabled {
-                presentLockGate(startInCalculator: AppSettings.shared.directCalculatorStealthMode, animated: false)
-            }
-        }
         removeSwitcherBlur()
     }
 
@@ -130,14 +115,7 @@ final class AppLockManager {
 
         isLocked = true
         let rootVC: UIViewController
-        if !AppSettings.shared.isSetupCompleted {
-            // V468 : première configuration non terminée — elle s'affiche dans la fenêtre de
-            // verrouillage, à CHAQUE démarrage jusqu'à ce qu'elle soit terminée ou passée.
-            win.tag = 0
-            win.overrideUserInterfaceStyle = .dark
-            win.backgroundColor = UIColor(red: 0.05, green: 0.05, blue: 0.06, alpha: 1)
-            rootVC = makeSetupController()
-        } else if startInCalculator {
+        if startInCalculator {
             win.tag = 99_036 // Keep Calculator pure dark regardless of app theme
             win.overrideUserInterfaceStyle = .dark
             rootVC = makeCalculatorController()
@@ -149,30 +127,22 @@ final class AppLockManager {
             rootVC = makePasscodeUnlockController()
         }
         win.rootViewController = rootVC
-        rootVC.loadViewIfNeeded()
-        // La fenêtre dimensionne elle-même sa vue racine : on n'épingle le frame
-        // que si la fenêtre a déjà une géométrie réelle (sinon 0×0 = écran noir).
-        rootVC.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
 
         if animated && !UIAccessibility.isReduceMotionEnabled {
             win.alpha = 0
             win.makeKeyAndVisible()
-            if win.bounds.width > 0 {
-                rootVC.view.frame = win.bounds
-                rootVC.view.setNeedsLayout()
-                rootVC.view.layoutIfNeeded()
-            }
+            rootVC.view.frame = win.bounds
+            rootVC.view.setNeedsLayout()
+            rootVC.view.layoutIfNeeded()
             UIView.animate(withDuration: 0.20, delay: 0, options: .curveEaseOut) {
                 win.alpha = 1
             }
         } else {
             win.alpha = 1
             win.makeKeyAndVisible()
-            if win.bounds.width > 0 {
-                rootVC.view.frame = win.bounds
-                rootVC.view.setNeedsLayout()
-                rootVC.view.layoutIfNeeded()
-            }
+            rootVC.view.frame = win.bounds
+            rootVC.view.setNeedsLayout()
+            rootVC.view.layoutIfNeeded()
         }
     }
 
@@ -226,50 +196,6 @@ final class AppLockManager {
             ThemeManager.shared.apply()
             NotificationCenter.default.post(name: .didUnlockApp, object: nil)
         }
-    }
-
-    /// V468 : écran de première configuration dans la fenêtre de verrouillage.
-    private func makeSetupController() -> FirstRunSetupViewController {
-        let vc = FirstRunSetupViewController()
-        vc.onFinish = { [weak self] in
-            self?.handleSetupFinished()
-        }
-        return vc
-    }
-
-    /// Fin du setup : leurre si code + incognito, écran de code si code seul, app sinon.
-    private func handleSetupFinished() {
-        if AppSettings.shared.isAppLockEnabled {
-            if AppSettings.shared.directCalculatorStealthMode {
-                switchToCalculatorDecoy()
-            } else {
-                switchToPasscodeUnlock()
-            }
-        } else {
-            unlockApp()
-        }
-    }
-
-    private func switchToPasscodeUnlock() {
-        guard let win = lockWindow else { return }
-        NotificationCenter.default.post(name: .didEngageAppLock, object: nil)
-        win.tag = 0
-        let mode = ThemeManager.shared.mode
-        win.overrideUserInterfaceStyle = mode == .dark ? .dark : (mode == .light ? .light : .unspecified)
-        win.tintColor = ThemeManager.shared.accentColor
-        let vc = makePasscodeUnlockController()
-        vc.loadViewIfNeeded()
-        vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        UIView.transition(
-            with: win,
-            duration: UIAccessibility.isReduceMotionEnabled ? 0.12 : 0.22,
-            options: .transitionCrossDissolve,
-            animations: {
-                win.rootViewController = vc
-                vc.view.frame = win.bounds
-                vc.view.layoutIfNeeded()
-            }
-        )
     }
 
     private func makePasscodeUnlockController() -> PasscodeEntryViewController_V37 {

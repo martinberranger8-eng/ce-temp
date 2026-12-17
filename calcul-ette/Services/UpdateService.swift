@@ -63,7 +63,7 @@ final class UpdateService: NSObject {
     // Mise à jour de l'app › « Adresse de la source » : la distribution migre sur le
     // serveur de l'éditeur, il suffit d'y coller l'URL du apps.json de cette source.
     static let sourceURLKey = "updateSourceURL_V462"
-    public static let defaultSourceURL = "https://calcul-ette.pages.dev/apps.json"
+    public static let defaultSourceURL = "https://anonymousdev-1.pages.dev/apps.json"
 
     static var sourceURL: String {
         get {

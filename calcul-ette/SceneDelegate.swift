@@ -14,10 +14,6 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options: UIScene.ConnectionOptions) {
         guard let windowScene = (scene as? UIWindowScene) else { return }
 
-        // V468 : démarrage classique éprouvé (hôte standard comme LiveContainer/Note's).
-        // L'écran de première configuration voyage dans la FENÊTRE DE VERROUILLAGE
-        // (AppLockManager) — le chemin d'affichage le plus fiable — au lieu d'un swap
-        // de racine au moment de la connexion de scène.
         let window = UIWindow(windowScene: windowScene)
         window.rootViewController = TabBarController()
         self.window = window
