@@ -23,11 +23,10 @@ final class WebLoginViewController: UIViewController {
 
     private var webView: WKWebView!
     private let closeButton = UIBarButtonItem()
-    private let hintLabel = UILabel()
     private var syncOutDone = false
     private var pollTimer: Timer?
     private var didNotifySuccess = false
-    private var hintTopConstraint: NSLayoutConstraint?
+    private var webViewTopConstraint: NSLayoutConstraint?
 
     private let startURL: URL = {
         // Page de connexion du site (le formulaire natif part du même endroit).
@@ -66,7 +65,17 @@ final class WebLoginViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        // V4611 : aucun flou résiduel ne doit recouvrir cet écran.
+        purgeAnyResidualBlur()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // V4612 : dans LiveContainer, le flou peut être (ré)installé ENTRE viewWillAppear et
+        // viewDidAppear — on purge une seconde fois, la webview est alors entièrement libre.
+        purgeAnyResidualBlur()
+    }
+
+    private func purgeAnyResidualBlur() {
         AppLockManager.shared.purgeSwitcherBlurNow()
     }
 
@@ -111,9 +120,10 @@ final class WebLoginViewController: UIViewController {
             done.centerYAnchor.constraint(equalTo: bar.centerYAnchor)
         ])
 
-        hintTopConstraint?.isActive = false
-        hintTopConstraint = hintLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 8)
-        hintTopConstraint?.isActive = true
+        // La webview passe sous la barre de repli.
+        webViewTopConstraint?.isActive = false
+        webViewTopConstraint = webView.topAnchor.constraint(equalTo: bar.bottomAnchor)
+        webViewTopConstraint?.isActive = true
     }
 
     private func setupUI() {
@@ -127,14 +137,8 @@ final class WebLoginViewController: UIViewController {
             target: self, action: #selector(onDoneTap)
         )
 
-        hintLabel.text = "Connectez-vous sur le site (et résolvez le CAPTCHA s'il apparaît). Dès que la connexion est détectée, l'app récupère votre session. Sinon touchez « Terminé »."
-        hintLabel.font = .preferredFont(forTextStyle: .footnote)
-        hintLabel.textColor = .secondaryLabel
-        hintLabel.numberOfLines = 0
-        hintLabel.textAlignment = .center
-        hintLabel.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(hintLabel)
-
+        // V4612 : plus AUCUN texte sur cet écran — l'explication vit sur la page de
+        // connexion native, AVANT d'ouvrir le site. La webview occupe tout l'écran.
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         webView = WKWebView(frame: .zero, configuration: config)
@@ -144,13 +148,9 @@ final class WebLoginViewController: UIViewController {
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(webView)
 
-        hintTopConstraint = hintLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8)
+        webViewTopConstraint = webView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
         NSLayoutConstraint.activate([
-            hintTopConstraint!,
-            hintLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 16),
-            hintLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
-
-            webView.topAnchor.constraint(equalTo: hintLabel.bottomAnchor, constant: 8),
+            webViewTopConstraint!,
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor)

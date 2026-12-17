@@ -119,6 +119,19 @@ final class LoginViewController: UIViewController {
         return b
     }()
 
+    // V4612 : l'explication de la connexion web vit ICI (avant d'ouvrir le site) —
+    // l'écran web, lui, est vierge de tout texte.
+    private let webLoginHint: UILabel = {
+        let l = UILabel()
+        l.translatesAutoresizingMaskIntoConstraints = false
+        l.font = .preferredFont(forTextStyle: .footnote)
+        l.textColor = .secondaryLabel
+        l.textAlignment = .center
+        l.numberOfLines = 0
+        l.text = "Le site demande parfois un CAPTCHA. Touchez « Se connecter via le site » : la page s'ouvre en clair, connectez-vous là-bas — dès que c'est fait, l'app récupère votre session automatiquement. « Terminé » (en haut à droite) force la récupération, « Annuler » referme."
+        return l
+    }()
+
     // 4.6.0 : le site demande parfois un CAPTCHA (reconnaissance d'images) que le
     // formulaire natif ne peut pas résoudre — on ouvre le site dans une WebView et
     // l'app récupère la session via les cookies.
@@ -244,7 +257,11 @@ final class LoginViewController: UIViewController {
             webLoginButton.leadingAnchor.constraint(equalTo: identifierField.leadingAnchor),
             webLoginButton.trailingAnchor.constraint(equalTo: identifierField.trailingAnchor),
 
-            cancelButton.topAnchor.constraint(equalTo: webLoginButton.bottomAnchor, constant: 14),
+            webLoginHint.topAnchor.constraint(equalTo: webLoginButton.bottomAnchor, constant: 6),
+            webLoginHint.leadingAnchor.constraint(equalTo: identifierField.leadingAnchor),
+            webLoginHint.trailingAnchor.constraint(equalTo: identifierField.trailingAnchor),
+
+            cancelButton.topAnchor.constraint(equalTo: webLoginHint.bottomAnchor, constant: 14),
             cancelButton.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             cancelButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -40)
         ])
