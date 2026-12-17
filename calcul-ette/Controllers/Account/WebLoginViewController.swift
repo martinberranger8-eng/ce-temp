@@ -30,6 +30,90 @@ final class WebLoginViewController: UIViewController {
     private var didNotifySuccess = false
     private var webViewTopConstraint: NSLayoutConstraint?
 
+    // MARK: - V4616 Anti-voile côté page
+    // Le site floute LUI-MÊME la page de connexion : <body class="blurredAVModal">
+    // est servi CÔTÉ SERVEUR sur /login (filter: blur(25px) + opacity 0.6 sur tout,
+    // formulaire compris) et l'overlay #ageDisclaimerOverlay ajoute un
+    // backdrop-filter blur(25px). Vérifié le 17/12 : le voile est servi même AVEC
+    // les cookies d'âge — les cookies seuls ne suffisent plus. Donc :
+    // 1. documentStart : planter les cookies d'âge/consentement AVANT le JS du site
+    //    (le site décide alors lui-même de ne pas montrer le modal) ;
+    // 2. documentEnd : accepter automatiquement le disclaimer (bouton « J'ai 18 ans »,
+    //    le flux officiel du site) puis forcer filter:none tant que le voile revient.
+
+    private static let cookiePlanterJS = #"""
+(function() {
+    var pairs = ["age_verified=1", "accessAgeDisclaimerPH=1", "accessAgeDisclaimerUK=1", "accessPH=1", "cookieConsent=3"];
+    for (var i = 0; i < pairs.length; i++) {
+        document.cookie = pairs[i] + "; domain=.pornhub.com; path=/; max-age=94608000; secure";
+    }
+})();
+"""#
+
+    private static let veilKillerJS = #"""
+(function() {
+    function visible(el) {
+        if (!el) return false;
+        var r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+    }
+    function veilOff() {
+        try {
+            var b = document.body;
+            if (b && b.className.indexOf("blurredAVModal") > -1) {
+                b.className = b.className.replace(/blurredAVModal/g, "");
+                b.style.setProperty("filter", "none", "important");
+                b.style.setProperty("opacity", "1", "important");
+            }
+            if (b && b.style.filter && b.style.filter.indexOf("blur") > -1) {
+                b.style.setProperty("filter", "none", "important");
+            }
+            var o = document.getElementById("ageDisclaimerOverlay");
+            if (o && visible(o)) o.style.setProperty("display", "none", "important");
+        } catch (e) {}
+    }
+    function acceptIfShown() {
+        try {
+            var m = document.getElementById("js-ageDisclaimerModal");
+            if (m && visible(m)) {
+                var yes = m.querySelector(".buttonOver18");
+                if (yes) yes.click();
+            }
+        } catch (e) {}
+    }
+    var tries = 0;
+    var iv = setInterval(function() {
+        tries++;
+        acceptIfShown();
+        veilOff();
+        if (tries > 40) clearInterval(iv);
+    }, 500);
+})();
+"""#
+
+    private static let veilSweepJS = #"""
+(function() {
+    try {
+        var b = document.body;
+        if (b && b.className.indexOf("blurredAVModal") > -1) {
+            b.className = b.className.replace(/blurredAVModal/g, "");
+            b.style.setProperty("filter", "none", "important");
+            b.style.setProperty("opacity", "1", "important");
+        }
+        if (b && b.style.filter && b.style.filter.indexOf("blur") > -1) {
+            b.style.setProperty("filter", "none", "important");
+        }
+        var o = document.getElementById("ageDisclaimerOverlay");
+        if (o) o.style.setProperty("display", "none", "important");
+        var m = document.getElementById("js-ageDisclaimerModal");
+        if (m && m.getBoundingClientRect().height > 0) {
+            var y = m.querySelector(".buttonOver18");
+            if (y) y.click();
+        }
+    } catch (e) {}
+})();
+"""#
+
     private let startURL: URL = {
         // Page de connexion du site (le formulaire natif part du même endroit).
         let base = AccountSession.shared.activeBaseURL
@@ -148,6 +232,14 @@ final class WebLoginViewController: UIViewController {
         // connexion native, AVANT d'ouvrir le site. La webview occupe tout l'écran.
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        // V4616 : anti-voile côté page (voir MARK V4616) — cookies plantés avant le
+        // JS du site, voile cassé après le DOM, sur CHAQUE navigation.
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.cookiePlanterJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+        )
+        config.userContentController.addUserScript(
+            WKUserScript(source: Self.veilKillerJS, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
         webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = AccountSession.shared.userAgent // même UA que l'app
         webView.navigationDelegate = self
@@ -284,6 +376,9 @@ final class WebLoginViewController: UIViewController {
 
 extension WebLoginViewController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // V4616 : coup de moulinet immédiat après chaque chargement (en plus du
+        // script documentEnd) — le voile est cassé dès la première frame.
+        webView.evaluateJavaScript(Self.veilSweepJS, completionHandler: nil)
         detectLoggedInState()
     }
 }
