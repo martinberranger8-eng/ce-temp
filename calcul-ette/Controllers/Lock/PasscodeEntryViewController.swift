@@ -65,6 +65,8 @@ final class PasscodeEntryViewController_V37: UIViewController {
 
     let flowMode: FlowMode
     var onUnlockSuccess: (() -> Void)?
+    /// V4610 : une animation de résultat (éjection / anneau) est en cours — la saisie est gelée.
+    private var isAnimatingResult = false
     var onWrongCodeOpenCalculator: (() -> Void)?
     var onSetupCompleted: ((String?) -> Void)? // non-nil = new passcode saved, nil = disabled
 
@@ -234,7 +236,7 @@ final class PasscodeEntryViewController_V37: UIViewController {
     }
 
     private func onValidateTap() {
-        guard needsManualValidation, !digits.isEmpty else { return }
+        guard !isAnimatingResult, needsManualValidation, !digits.isEmpty else { return }
         ThemeManager.shared.haptic(.medium)
         switch (flowMode, stage) {
         case (.unlock, _):
@@ -513,6 +515,7 @@ final class PasscodeEntryViewController_V37: UIViewController {
     // MARK: - Input Handling
 
     private func handleDigit(_ d: String) {
+        guard !isAnimatingResult else { return }
         ThemeManager.shared.haptic(.light)
         let manual = needsManualValidation
         let maxAllowed: Int
@@ -562,7 +565,7 @@ final class PasscodeEntryViewController_V37: UIViewController {
     }
 
     private func handleDelete() {
-        guard !digits.isEmpty else { return }
+        guard !isAnimatingResult, !digits.isEmpty else { return }
         ThemeManager.shared.haptic(.light)
         autoAdvanceWork?.cancel()
         digits.removeLast()
@@ -574,12 +577,164 @@ final class PasscodeEntryViewController_V37: UIViewController {
         let entered = digits
         if AppSettings.shared.verifyPasscode(entered) {
             ThemeManager.shared.notificationHaptic(.success)
-            onUnlockSuccess?()
+            // V4610 : les billes s'enroulent en anneau, la coche se dessine, puis l'app s'ouvre.
+            curlDotsIntoRingThenValidate { [weak self] in
+                self?.onUnlockSuccess?()
+            }
         } else {
-            // Wrong code at app launch -> immediately open the Apple Calculator decoy!
+            // V4610 : mauvais code -> les billes se tendent puis sont éjectées de l'écran,
+            // et la calculatrice-leurre prend la main (comportement inchangé).
+            ThemeManager.shared.notificationHaptic(.error)
             digits = ""
-            onWrongCodeOpenCalculator?()
+            flingDotsOffScreen { [weak self] in
+                self?.onWrongCodeOpenCalculator?()
+            }
         }
+    }
+
+    // MARK: - V4610 Animations de résultat (mot de passe « lance-pierre »)
+
+    /// Copie les billes en surcouche (view coords) et masque la pile : elles deviennent libres.
+    private func snapshotDotsAsFreeViews() -> [UIView] {
+        var copies: [UIView] = []
+        for case let dot as UIView in dotsStack.arrangedSubviews {
+            let frame = dotsStack.convert(dot.frame, to: view)
+            let copy = UIView(frame: frame)
+            copy.layer.cornerRadius = dot.layer.cornerRadius
+            copy.backgroundColor = dot.backgroundColor ?? .clear
+            copy.layer.borderWidth = dot.layer.borderWidth
+            copy.layer.borderColor = dot.layer.borderColor
+            view.addSubview(copy)
+            copies.append(copy)
+        }
+        dotsStack.alpha = 0
+        return copies
+    }
+
+    /// Mauvais code : tension en arrière (lance-pierre) puis éjection des billes hors de l'écran.
+    private func flingDotsOffScreen(completion: @escaping () -> Void) {
+        isAnimatingResult = true
+        let finish = { [weak self] in
+            self?.dotsStack.alpha = 1
+            self?.refreshDots()
+            self?.isAnimatingResult = false
+            completion()
+        }
+        guard !UIAccessibility.isReduceMotionEnabled else { finish(); return }
+        view.layoutIfNeeded()
+        let copies = snapshotDotsAsFreeViews()
+        let original = copies.map { $0.frame }
+        let width = view.bounds.width
+
+        // 1) La rangée se tend en arrière.
+        UIView.animate(withDuration: 0.26, delay: 0, options: [.curveEaseOut], animations: {
+            for (i, copy) in copies.enumerated() {
+                copy.frame = original[i].offsetBy(dx: -34 - CGFloat(i) * 3, dy: 1.5)
+                copy.transform = CGAffineTransform(scaleX: 0.92, y: 1.06)
+            }
+        }, completion: { _ in
+            // 2) Relâchement : chaque bille est éjectée, accélère et tournoie hors de l'écran.
+            for (i, copy) in copies.enumerated() {
+                let start = original[i]
+                let midX = start.midX + 64
+                let midY = start.midY - CGFloat.random(in: 18...34)
+                let exitY = start.midY + CGFloat.random(in: 26...130)
+                let spin = CGFloat.random(in: 3.0...6.5) * (Bool.random() ? 1 : -1)
+                UIView.animateKeyframes(withDuration: 0.58, delay: Double(i) * 0.028, options: [.calculationModeCubic], animations: {
+                    UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.32) {
+                        copy.center = CGPoint(x: midX, y: midY)
+                    }
+                    UIView.addKeyframe(withRelativeStartTime: 0.28, relativeDuration: 0.72) {
+                        copy.center = CGPoint(x: width + 90, y: exitY)
+                        copy.transform = CGAffineTransform(rotationAngle: spin).scaledBy(x: 0.72, y: 0.72)
+                        copy.alpha = 0
+                    }
+                })
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.72, execute: finish)
+        })
+    }
+
+    /// Bon code : les billes s'enroulent en anneau, l'anneau se trace, la coche se dessine.
+    private func curlDotsIntoRingThenValidate(completion: @escaping () -> Void) {
+        isAnimatingResult = true
+        guard !UIAccessibility.isReduceMotionEnabled else {
+            isAnimatingResult = false
+            completion()
+            return
+        }
+        view.layoutIfNeeded()
+        let copies = snapshotDotsAsFreeViews()
+        let original = copies.map { $0.frame }
+        guard let first = original.first, let last = original.last else {
+            isAnimatingResult = false
+            completion()
+            return
+        }
+        let center = CGPoint(x: (first.midX + last.midX) / 2, y: (first.midY + last.midY) / 2)
+        let radius: CGFloat = 34
+        let accent = ThemeManager.shared.accentColor
+        let count = max(copies.count, 1)
+
+        // 1) Chaque bille glisse vers sa place sur le cercle (départ en haut, sens horaire).
+        for (i, copy) in copies.enumerated() {
+            let angle = -CGFloat.pi / 2 + CGFloat(i) * (2 * CGFloat.pi / CGFloat(count))
+            let target = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+            UIView.animate(withDuration: 0.46, delay: Double(i) * 0.05, options: [.curveEaseInOut], animations: {
+                copy.center = target
+                copy.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
+            })
+        }
+
+        // 2) L'anneau se trace autour du cercle.
+        let ringRadius = radius + 15
+        let ring = CAShapeLayer()
+        ring.path = UIBezierPath(ovalIn: CGRect(x: center.x - ringRadius, y: center.y - ringRadius,
+                                                width: ringRadius * 2, height: ringRadius * 2)).cgPath
+        ring.strokeColor = accent.cgColor
+        ring.fillColor = UIColor.clear.cgColor
+        ring.lineWidth = 3
+        ring.lineCap = .round
+        ring.strokeEnd = 0
+        view.layer.addSublayer(ring)
+        let ringAnim = CABasicAnimation(keyPath: "strokeEnd")
+        ringAnim.fromValue = 0
+        ringAnim.toValue = 1
+        ringAnim.duration = 0.38
+        ringAnim.fillMode = .forwards
+        ringAnim.isRemovedOnCompletion = false
+
+        // 3) La coche de validation se dessine au centre.
+        let check = CAShapeLayer()
+        let checkPath = UIBezierPath()
+        checkPath.move(to: CGPoint(x: center.x - 15, y: center.y + 1))
+        checkPath.addLine(to: CGPoint(x: center.x - 4, y: center.y + 12))
+        checkPath.addLine(to: CGPoint(x: center.x + 17, y: center.y - 12))
+        check.path = checkPath.cgPath
+        check.strokeColor = UIColor.systemGreen.cgColor
+        check.fillColor = UIColor.clear.cgColor
+        check.lineWidth = 4
+        check.lineCap = .round
+        check.lineJoin = .round
+        check.strokeEnd = 0
+        view.layer.addSublayer(check)
+        let checkAnim = CABasicAnimation(keyPath: "strokeEnd")
+        checkAnim.fromValue = 0
+        checkAnim.toValue = 1
+        checkAnim.duration = 0.26
+        checkAnim.fillMode = .forwards
+        checkAnim.isRemovedOnCompletion = false
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            CATransaction.begin()
+            CATransaction.setCompletionBlock {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.34) { completion() }
+            }
+            ring.add(ringAnim, forKey: "draw")
+            check.add(checkAnim, forKey: "draw")
+            CATransaction.commit()
+        }
+        // Les calques disparaissent avec l'écran au déverrouillage : pas de nettoyage nécessaire.
     }
 
     private func evaluateCurrentPasscodeVerification() {
